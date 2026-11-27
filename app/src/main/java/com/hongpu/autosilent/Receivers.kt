@@ -1,0 +1,28 @@
+package com.hongpu.autosilent
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import com.hongpu.autosilent.features.autosilent.AutoSilent
+
+// 類別名稱與 v1 相同（v1 的排程才能被正確取消/取代）
+class AlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        AutoSilent.onAlarm(context, intent.action)
+    }
+}
+
+/** 開機、App 更新、改時間/時區、精準鬧鐘權限變更時：重新排好所有功能的排程。 */
+class BootReceiver : BroadcastReceiver() {
+    private val allowed = setOf(
+        Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
+        Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
+        "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
+    )
+
+    override fun onReceive(context: Context, intent: Intent) {
+        // 只處理系統事件；即使其他 App 送來，也只會「依現有設定重新排程」，不會改鈴聲
+        if (intent.action !in allowed) return
+        try { AutoSilent.scheduleAll(context) } catch (_: Exception) {}
+    }
+}

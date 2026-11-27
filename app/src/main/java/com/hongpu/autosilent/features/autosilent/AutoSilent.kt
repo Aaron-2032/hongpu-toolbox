@@ -1,0 +1,185 @@
+package com.hongpu.autosilent.features.autosilent
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.Build
+import com.hongpu.autosilent.AlarmReceiver
+import com.hongpu.autosilent.MainActivity
+import com.hongpu.autosilent.R
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/** 自動靜音功能的設定（沿用 v1 的檔名與欄位，升級後設定不會遺失）。 */
+object AutoSilentPrefs {
+    private fun sp(c: Context) = c.getSharedPreferences("auto_silent", Context.MODE_PRIVATE)
+    fun enabled(c: Context) = sp(c).getBoolean("enabled", false)
+    fun setEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("enabled", v).apply()
+    fun restoreEnabled(c: Context) = sp(c).getBoolean("restore_enabled", true)
+    fun setRestoreEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("restore_enabled", v).apply()
+    fun silentHour(c: Context) = sp(c).getInt("hour", 23)
+    fun silentMinute(c: Context) = sp(c).getInt("minute", 0)
+    fun setSilentTime(c: Context, h: Int, m: Int) = sp(c).edit().putInt("hour", h).putInt("minute", m).apply()
+    fun ringHour(c: Context) = sp(c).getInt("ring_hour", 8)
+    fun ringMinute(c: Context) = sp(c).getInt("ring_minute", 0)
+    fun setRingTime(c: Context, h: Int, m: Int) = sp(c).edit().putInt("ring_hour", h).putInt("ring_minute", m).apply()
+    fun next(c: Context, key: String) = sp(c).getLong("next_$key", 0L)
+    fun setNext(c: Context, key: String, t: Long) = sp(c).edit().putLong("next_$key", t).apply()
+    fun exact(c: Context) = sp(c).getBoolean("exact", true)
+    fun setExact(c: Context, v: Boolean) = sp(c).edit().putBoolean("exact", v).apply()
+    fun lastRun(c: Context) = sp(c).getString("last", null)
+    fun setLastRun(c: Context, s: String) = sp(c).edit().putString("last", s).apply()
+}
+
+object AutoSilent {
+    const val ACTION_SILENT = "com.hongpu.autosilent.SILENCE" // 與 v1 相同，才能取消舊排程
+    const val ACTION_RING = "com.hongpu.autosilent.RING"
+    private const val REQ_SILENT = 2300
+    private const val REQ_RING = 800
+    private const val CHANNEL = "silence_events"
+
+    // ---------- 鈴聲控制（不使用勿擾模式） ----------
+
+    /** Android 7 以後，要「完全靜音」系統規定需要這個權限（名稱叫勿擾存取權，但本 App 不會開勿擾）。 */
+    fun hasPolicyAccess(c: Context): Boolean =
+        c.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
+
+    fun ringerName(mode: Int) = when (mode) {
+        AudioManager.RINGER_MODE_SILENT -> "靜音"
+        AudioManager.RINGER_MODE_VIBRATE -> "震動"
+        else -> "響鈴"
+    }
+
+    fun currentRinger(c: Context) = c.getSystemService(AudioManager::class.java).ringerMode
+
+    /** 系統目前是否顯示勿擾（某些手機切靜音時會自動連動）。只讀取，不更改。 */
+    fun dndActive(c: Context) =
+        c.getSystemService(NotificationManager::class.java).currentInterruptionFilter !=
+            NotificationManager.INTERRUPTION_FILTER_ALL
+
+    fun goSilent(c: Context): String {
+        val am = c.getSystemService(AudioManager::class.java)
+        val msg = try {
+            am.ringerMode = AudioManager.RINGER_MODE_SILENT
+            if (am.ringerMode == AudioManager.RINGER_MODE_SILENT) "已切換為靜音"
+            else "系統未接受靜音，目前為「${ringerName(am.ringerMode)}」"
+        } catch (e: SecurityException) {
+            try {
+                am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+                "沒有靜音權限，已改為震動（授予權限後可完全靜音）"
+            } catch (e2: SecurityException) {
+                "無法調整鈴聲（缺少權限）"
+            }
+        }
+        record(c, "🔕 $msg")
+        return msg
+    }
+
+    fun goNormal(c: Context): String {
+        val am = c.getSystemService(AudioManager::class.java)
+        val msg = try {
+            am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+            if (am.ringerMode == AudioManager.RINGER_MODE_NORMAL) "已恢復響鈴"
+            else "系統未接受，目前為「${ringerName(am.ringerMode)}」"
+        } catch (e: SecurityException) {
+            "無法從靜音恢復響鈴（缺少權限）"
+        }
+        record(c, "🔔 $msg")
+        return msg
+    }
+
+    private fun record(c: Context, msg: String) {
+        val stamp = SimpleDateFormat("M/d HH:mm", Locale.TAIWAN).format(Date())
+        AutoSilentPrefs.setLastRun(c, "$stamp　$msg")
+    }
+
+    fun summary(c: Context): String? {
+        if (!AutoSilentPrefs.enabled(c)) return "未啟用"
+        val s = String.format(Locale.TAIWAN, "%02d:%02d 靜音", AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))
+        val r = if (AutoSilentPrefs.restoreEnabled(c))
+            String.format(Locale.TAIWAN, "・%02d:%02d 恢復響鈴", AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c)) else ""
+        return "✅ 已啟用：$s$r"
+    }
+
+    // ---------- 排程 ----------
+
+    fun canExact(c: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
+    private fun pending(c: Context, action: String, req: Int): PendingIntent =
+        PendingIntent.getBroadcast(
+            c, req, Intent(c, AlarmReceiver::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+    fun nextAt(h: Int, m: Int, now: Long = System.currentTimeMillis()): Long {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m)
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }
+        if (cal.timeInMillis <= now + 1000) cal.add(Calendar.DAY_OF_YEAR, 1)
+        return cal.timeInMillis
+    }
+
+    /** 依目前設定重新排好兩個每日鬧鐘（或取消）。 */
+    fun scheduleAll(c: Context) {
+        val enabled = AutoSilentPrefs.enabled(c)
+        val e1 = schedule(c, ACTION_SILENT, REQ_SILENT, "silent", enabled,
+            AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))
+        val e2 = schedule(c, ACTION_RING, REQ_RING, "ring", enabled && AutoSilentPrefs.restoreEnabled(c),
+            AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c))
+        AutoSilentPrefs.setExact(c, e1 && e2)
+    }
+
+    private fun schedule(c: Context, action: String, req: Int, key: String, on: Boolean, h: Int, m: Int): Boolean {
+        val am = c.getSystemService(AlarmManager::class.java)
+        val pi = pending(c, action, req)
+        am.cancel(pi)
+        if (!on) { AutoSilentPrefs.setNext(c, key, 0L); return true }
+        val t = nextAt(h, m)
+        var exact = false
+        if (canExact(c)) {
+            try { am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pi); exact = true }
+            catch (_: SecurityException) {}
+        }
+        if (!exact) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pi) // 非精準備案
+        AutoSilentPrefs.setNext(c, key, t)
+        return exact
+    }
+
+    /** 鬧鐘響起時呼叫。 */
+    fun onAlarm(c: Context, action: String?) {
+        if (AutoSilentPrefs.enabled(c)) {
+            when (action) {
+                ACTION_SILENT -> notify(c, "已自動靜音", goSilent(c))
+                ACTION_RING -> if (AutoSilentPrefs.restoreEnabled(c)) notify(c, "已恢復響鈴", goNormal(c))
+            }
+        }
+        scheduleAll(c) // 排下一天
+    }
+
+    private fun notify(c: Context, title: String, text: String) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val nm = c.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "自動靜音紀錄", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(
+            c, 0, Intent(c, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = android.app.Notification.Builder(c, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notif).setContentTitle(title).setContentText(text)
+            .setContentIntent(open).setAutoCancel(true).build()
+        try { nm.notify(1, n) } catch (_: SecurityException) {}
+    }
+}
