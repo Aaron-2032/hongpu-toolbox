@@ -41,7 +41,7 @@ class AutoSilentActivity : Activity() {
         val c = this
         val col = Ui.column(c)
         col.addView(Ui.header(c, "🔕 自動靜音"))
-        col.addView(Ui.hint(c, "每晚把鈴聲切成靜音，早上自動恢復響鈴。只調整鈴聲模式，不會開啟勿擾模式；鬧鐘照常會響。"))
+        col.addView(Ui.hint(c, "每晚把鈴聲切成靜音；週一至週五早上自動恢復響鈴，週六、週日維持靜音。只調整鈴聲模式，不會開啟勿擾模式；鬧鐘照常會響。"))
 
         col.addView(Ui.section(c, "目前狀態"))
         statusText = Ui.body(c); col.addView(statusText)
@@ -62,7 +62,7 @@ class AutoSilentActivity : Activity() {
         }
         col.addView(silentTimeBtn)
         restoreSwitch = Switch(c).apply {
-            text = "早上自動恢復響鈴"; textSize = 16f
+            text = "平日早上自動恢復響鈴（僅週一至週五）"; textSize = 16f
             setOnCheckedChangeListener { _, on ->
                 if (updating) return@setOnCheckedChangeListener
                 AutoSilentPrefs.setRestoreEnabled(c, on); AutoSilent.scheduleAll(c); refresh()
@@ -112,7 +112,7 @@ class AutoSilentActivity : Activity() {
     }
 
     private fun t(h: Int, m: Int) = String.format(Locale.TAIWAN, "%02d:%02d", h, m)
-    private fun fmt(ms: Long) = SimpleDateFormat("M月d日 HH:mm", Locale.TAIWAN).format(Date(ms))
+    private fun fmt(ms: Long) = SimpleDateFormat("M月d日（E）HH:mm", Locale.TAIWAN).format(Date(ms))
 
     private fun refresh() {
         val c = this
@@ -122,7 +122,7 @@ class AutoSilentActivity : Activity() {
         updating = false
         val on = AutoSilentPrefs.enabled(c)
         silentTimeBtn.text = "🌙 靜音時間：${t(AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))}（點此修改）"
-        ringTimeBtn.text = "☀️ 恢復響鈴時間：${t(AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c))}（點此修改）"
+        ringTimeBtn.text = "☀️ 早上 ${t(AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c))} 恢復鈴聲（僅週一至週五，點此修改時間）"
         silentTimeBtn.isEnabled = on
         restoreSwitch.isEnabled = on
         ringTimeBtn.isEnabled = on && AutoSilentPrefs.restoreEnabled(c)
@@ -134,7 +134,7 @@ class AutoSilentActivity : Activity() {
         nextText.text = if (!on) "每日排程：未啟用" else buildString {
             append("下次靜音：${fmt(AutoSilentPrefs.next(c, "silent"))}")
             val r = AutoSilentPrefs.next(c, "ring")
-            if (r > 0) append("\n下次恢復響鈴：${fmt(r)}")
+            if (r > 0) append("\n下次恢復響鈴：${fmt(r)}（週六、週日不恢復）")
             if (!AutoSilentPrefs.exact(c)) append("\n（非精準排程，可能延遲幾分鐘）")
         }
         lastText.text = "上次執行：" + (AutoSilentPrefs.lastRun(c) ?: "尚無紀錄")

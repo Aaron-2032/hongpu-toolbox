@@ -20,7 +20,7 @@ data class Feature(
 
 object Features {
     val all: List<Feature> = listOf(
-        Feature("🔕", "自動靜音", "每晚自動切靜音，早上自動恢復響鈴",
+        Feature("🔕", "自動靜音", "每晚自動切靜音，平日早上自動恢復響鈴",
             AutoSilentActivity::class.java) { AutoSilent.summary(it) },
     )
 }

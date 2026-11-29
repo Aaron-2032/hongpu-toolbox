@@ -18,7 +18,7 @@ name="${2:-$code.0}"
 printf 'versionCode=%s\nversionName=%s\n' "$code" "$name" > version.properties
 echo "== 版本 v$name (versionCode $code)"
 
-./gradlew assembleRelease --no-daemon -q
+./gradlew testReleaseUnitTest assembleRelease --no-daemon -q
 APK=app/build/outputs/apk/release/app-release.apk
 OUT=release-out; rm -rf "$OUT"; mkdir -p "$OUT"
 cp "$APK" "$OUT/toolbox.apk"

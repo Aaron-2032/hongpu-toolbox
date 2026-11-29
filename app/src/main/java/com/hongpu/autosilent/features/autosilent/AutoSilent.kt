@@ -13,7 +13,6 @@ import com.hongpu.autosilent.AlarmReceiver
 import com.hongpu.autosilent.MainActivity
 import com.hongpu.autosilent.R
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -104,7 +103,7 @@ object AutoSilent {
         if (!AutoSilentPrefs.enabled(c)) return "未啟用"
         val s = String.format(Locale.TAIWAN, "%02d:%02d 靜音", AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))
         val r = if (AutoSilentPrefs.restoreEnabled(c))
-            String.format(Locale.TAIWAN, "・%02d:%02d 恢復響鈴", AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c)) else ""
+            String.format(Locale.TAIWAN, "・平日 %02d:%02d 恢復響鈴", AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c)) else ""
         return "✅ 已啟用：$s$r"
     }
 
@@ -120,32 +119,24 @@ object AutoSilent {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-    fun nextAt(h: Int, m: Int, now: Long = System.currentTimeMillis()): Long {
-        val cal = Calendar.getInstance().apply {
-            timeInMillis = now
-            set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m)
-            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-        }
-        if (cal.timeInMillis <= now + 1000) cal.add(Calendar.DAY_OF_YEAR, 1)
-        return cal.timeInMillis
-    }
-
     /** 依目前設定重新排好兩個每日鬧鐘（或取消）。 */
     fun scheduleAll(c: Context) {
         val enabled = AutoSilentPrefs.enabled(c)
+        val now = System.currentTimeMillis()
+        // 晚上靜音：每天
         val e1 = schedule(c, ACTION_SILENT, REQ_SILENT, "silent", enabled,
-            AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))
+            ScheduleRules.nextDaily(AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c), now))
+        // 早上恢復響鈴：只排週一至週五（直接跳過週六、週日）
         val e2 = schedule(c, ACTION_RING, REQ_RING, "ring", enabled && AutoSilentPrefs.restoreEnabled(c),
-            AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c))
+            ScheduleRules.nextWeekday(AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c), now))
         AutoSilentPrefs.setExact(c, e1 && e2)
     }
 
-    private fun schedule(c: Context, action: String, req: Int, key: String, on: Boolean, h: Int, m: Int): Boolean {
+    private fun schedule(c: Context, action: String, req: Int, key: String, on: Boolean, t: Long): Boolean {
         val am = c.getSystemService(AlarmManager::class.java)
         val pi = pending(c, action, req)
         am.cancel(pi)
         if (!on) { AutoSilentPrefs.setNext(c, key, 0L); return true }
-        val t = nextAt(h, m)
         var exact = false
         if (canExact(c)) {
             try { am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pi); exact = true }
@@ -161,7 +152,12 @@ object AutoSilent {
         if (AutoSilentPrefs.enabled(c)) {
             when (action) {
                 ACTION_SILENT -> notify(c, "已自動靜音", goSilent(c))
-                ACTION_RING -> if (AutoSilentPrefs.restoreEnabled(c)) notify(c, "已恢復響鈴", goNormal(c))
+                ACTION_RING -> when {
+                    !AutoSilentPrefs.restoreEnabled(c) -> {}
+                    // 雙重保險：萬一在週六、週日被觸發（例如改時間），也不恢復響鈴
+                    ScheduleRules.isWeekend(System.currentTimeMillis()) -> {}
+                    else -> notify(c, "已恢復響鈴", goNormal(c))
+                }
             }
         }
         scheduleAll(c) // 排下一天
