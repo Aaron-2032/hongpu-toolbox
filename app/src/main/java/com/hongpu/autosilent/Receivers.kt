@@ -24,5 +24,9 @@ class BootReceiver : BroadcastReceiver() {
         // 只處理系統事件；即使其他 App 送來，也只會「依現有設定重新排程」，不會改鈴聲
         if (intent.action !in allowed) return
         try { AutoSilent.scheduleAll(context) } catch (_: Exception) {}
+        // 開機或更新後重畫桌面跑馬燈（只讀本機設定）
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            try { com.hongpu.autosilent.features.marquee.MarqueeWidgetProvider.updateAll(context) } catch (_: Exception) {}
+        }
     }
 }

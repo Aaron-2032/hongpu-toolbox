@@ -5,3 +5,4 @@ signing/
 *.keystore
 *.jks
 release-out/
+design/icon-ref.png
