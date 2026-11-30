@@ -1,1 +1,6 @@
-<resources><string name="app_name">小工具箱</string></resources>
+<resources>
+    <string name="app_name">小工具箱</string>
+    <string name="hce_description">小工具箱：碰一下開官網</string>
+    <string name="hce_aid_group">NFC 網址名片</string>
+    <string name="shortcut_namecard">名片模式</string>
+</resources>

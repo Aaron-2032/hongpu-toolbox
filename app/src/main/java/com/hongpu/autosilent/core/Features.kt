@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import com.hongpu.autosilent.features.autosilent.AutoSilent
 import com.hongpu.autosilent.features.autosilent.AutoSilentActivity
+import com.hongpu.autosilent.features.nfccard.NfcCard
+import com.hongpu.autosilent.features.nfccard.NfcCardActivity
 
 /**
  * 首頁上的功能卡片清單。
@@ -22,5 +24,7 @@ object Features {
     val all: List<Feature> = listOf(
         Feature("🔕", "自動靜音", "每晚自動切靜音，平日早上自動恢復響鈴",
             AutoSilentActivity::class.java) { AutoSilent.summary(it) },
+        Feature("📲", "碰一下開官網", "NFC 名片：對方一碰就開你的網址，附 QR Code",
+            NfcCardActivity::class.java) { NfcCard.summary(it) },
     )
 }
