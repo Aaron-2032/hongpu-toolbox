@@ -24,6 +24,7 @@ class SpotifyActivity : Activity() {
     private lateinit var micPill: TextView
     private lateinit var linkRow: Ui.Row
     private lateinit var linkPill: TextView
+    private lateinit var engineRow: Ui.Row
     private lateinit var loginRow: Ui.Row
     private lateinit var unlinkRow: Ui.Row
     private lateinit var idField: android.widget.EditText
@@ -43,6 +44,8 @@ class SpotifyActivity : Activity() {
         micPill = Ui.pill(c)
         micRow = Ui.row(c, R.drawable.ic_mic, Ui.orange(c), "麥克風", null, micPill, chevron = true) { askMic() }
         g1.add(micRow.view)
+        engineRow = Ui.row(c, R.drawable.ic_text, Ui.teal(c), "語音辨識引擎", null)
+        g1.add(engineRow.view)
         linkPill = Ui.pill(c)
         linkRow = Ui.row(c, R.drawable.ic_music, Ui.green(c), "Spotify", null, linkPill)
         g1.add(linkRow.view)
@@ -101,6 +104,7 @@ class SpotifyActivity : Activity() {
         Ui.setPill(assistPill, if (isAssist) "已設定" else "未設定", if (isAssist) Ui.green(c) else Ui.orange(c))
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         Ui.setPill(micPill, if (mic) "已允許" else "允許", if (mic) Ui.green(c) else Ui.orange(c))
+        Ui.setSubtitle(engineRow, Recognizers.describe(c), if (Recognizers.ranked(c).isEmpty()) Ui.red(c) else null)
         val linked = Spotify.isLinked(c)
         Ui.setPill(linkPill, if (linked) "已連結" else "未連結", if (linked) Ui.green(c) else Ui.gray(c))
         unlinkRow.view.visibility = if (linked) View.VISIBLE else View.GONE

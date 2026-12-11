@@ -160,15 +160,23 @@ object Spotify {
     }
 }
 
-/** 系統語音辨識服務的選擇（用 Google 的辨識，不用自己）。 */
+/** 系統語音辨識服務：列出手機上所有引擎（需要 manifest 的 <queries>），排除自己，依優先順序排好。 */
 object Recognizers {
-    fun pick(c: Context): ComponentName? {
-        val list = c.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), PackageManager.GET_META_DATA)
-            .map { ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
-            .filter { it.packageName != c.packageName }
-        return list.firstOrNull { it.packageName == "com.google.android.googlequicksearchbox" }
-            ?: list.firstOrNull { it.packageName.startsWith("com.google.") }
-            ?: list.firstOrNull()
+    fun all(c: Context): List<Engine> =
+        c.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+            .mapNotNull { it.serviceInfo }.filter { it.exported || it.packageName == c.packageName }
+            .map { Engine(it.packageName, it.name) }
+
+    fun ranked(c: Context): List<Engine> = RecognizerRank.rank(all(c), c.packageName)
+
+    fun pick(c: Context): ComponentName? = ranked(c).firstOrNull()?.let { ComponentName(it.pkg, it.cls) }
+
+    /** 設定頁顯示用：目前偵測到的引擎。 */
+    fun describe(c: Context): String {
+        val r = ranked(c)
+        if (r.isEmpty()) return "找不到（請安裝或啟用 Google App）"
+        val extra = r.drop(1).take(3).joinToString("、") { RecognizerRank.label(it.pkg) }
+        return RecognizerRank.label(r[0].pkg) + (if (extra.isNotEmpty()) "（備用：$extra）" else "")
     }
 }
 

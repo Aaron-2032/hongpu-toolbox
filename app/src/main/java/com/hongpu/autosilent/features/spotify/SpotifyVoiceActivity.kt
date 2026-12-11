@@ -6,6 +6,7 @@ import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -134,14 +135,14 @@ class SpotifyVoiceActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7); return
         }
         if (!Spotify.isLinked(this)) { fail("尚未連結 Spotify", "請到小工具箱 →「耳機語音切歌」完成設定"); return }
-        if (!SpeechRecognizer.isRecognitionAvailable(this) && Recognizers.pick(this) == null) {
+        if (Recognizers.ranked(this).isEmpty() && !canUseSystemDialog()) {
             fail("這支手機沒有語音辨識服務", "請安裝或啟用 Google App"); return
         }
         requestFocus()
         routeMicToBluetooth()
         setState("請說出歌名…", det = "例如：周杰倫 晴天")
         // 等藍牙麥克風接通再提示音、開始聽
-        h.postDelayed({ if (!done) { chime(); h.postDelayed({ if (!done) listen() }, 220) } }, if (routed) 650 else 150)
+        h.postDelayed({ if (!done) { chime(); h.postDelayed({ if (!done) beginListening() }, 220) } }, if (routed) 650 else 150)
     }
 
     /** 畫面已開著又長按一次耳機：重新聽。 */
@@ -203,22 +204,53 @@ class SpotifyVoiceActivity : Activity() {
         } catch (_: Exception) {}
     }
 
-    private fun listen() {
-        recognizer?.destroy()
-        val target = Recognizers.pick(this)
-        val r = if (target != null) SpeechRecognizer.createSpeechRecognizer(this, target) else SpeechRecognizer.createSpeechRecognizer(this)
+    // ---------- 語音辨識：多引擎、多語言依序嘗試 ----------
+
+    private var attempts: List<Attempt> = emptyList()
+    private var attemptIdx = 0
+    private val failLog = ArrayList<String>()
+    private var attemptStart = 0L
+    private var gotReady = false
+
+    private fun beginListening() {
+        failLog.clear()
+        attempts = RecognizerPlan.attempts(Recognizers.ranked(this), routed)
+        attemptIdx = 0
+        runAttempt()
+    }
+
+    private fun runAttempt() {
+        if (done) return
+        val a = attempts.getOrNull(attemptIdx)
+        if (a == null) { useSystemDialog(); return }
+        if (a.btOff) { // 懷疑是藍牙麥克風造成：改用手機麥克風
+            try { if (Build.VERSION.SDK_INT >= 31 && routed) am.clearCommunicationDevice() } catch (_: Exception) {}
+            routed = false
+        }
+        recognizer?.destroy(); recognizer = null
+        gotReady = false; attemptStart = System.currentTimeMillis()
+        val r = try { SpeechRecognizer.createSpeechRecognizer(this, ComponentName(a.engine.pkg, a.engine.cls)) }
+        catch (e: Exception) { onAttemptFailed(a, SpeechRecognizer.ERROR_CLIENT); return }
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { startPulse(true) }
+            override fun onReadyForSpeech(params: Bundle?) { gotReady = true; startPulse(true) }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() { startPulse(false); setState("辨識中…") }
-            override fun onError(error: Int) { startPulse(false); if (!done) onListenError(error) }
+            override fun onError(error: Int) {
+                if (done || recognizer !== r) return
+                startPulse(false)
+                // 還沒開始聽就出錯，或明確的引擎錯誤 → 換下一種試；使用者沒說話等 → 直接回報
+                if (RecognizerPlan.isRetryable(error) || (!gotReady && error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
+                    onAttemptFailed(a, error)
+                else onListenError(error)
+            }
             override fun onPartialResults(partialResults: Bundle?) {
                 partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { heard.text = "「$it」" }
             }
             override fun onResults(results: Bundle?) {
+                if (done || recognizer !== r) return
                 startPulse(false)
                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                 if (text.isEmpty()) onListenError(SpeechRecognizer.ERROR_NO_MATCH) else onHeard(text)
@@ -227,12 +259,41 @@ class SpotifyVoiceActivity : Activity() {
         })
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-TW")
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "zh-TW")
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-        try { r.startListening(i) } catch (e: Exception) { fail("無法啟動語音辨識", e.message ?: "") }
+        if (a.lang != null) i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, a.lang).putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, a.lang)
+        try { r.startListening(i) } catch (e: Exception) { onAttemptFailed(a, SpeechRecognizer.ERROR_CLIENT) }
+    }
+
+    private fun onAttemptFailed(a: Attempt, error: Int) {
+        failLog += RecognizerPlan.describe(a, error)
+        attemptIdx++
+        h.postDelayed({ runAttempt() }, 250) // 讓上一個引擎的連線先收乾淨
+    }
+
+    private fun canUseSystemDialog() =
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).resolveActivity(packageManager) != null
+
+    /** 全部引擎都失敗：最後一招，交給系統自己的語音輸入視窗（Google 的收音畫面）。 */
+    private fun useSystemDialog() {
+        releaseAudio()
+        if (!canUseSystemDialog()) { fail("語音辨識失敗", "已嘗試：" + failLog.joinToString("、")); return }
+        setState("改用系統語音輸入…", det = "請說出歌名")
+        try {
+            startActivityForResult(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "請說出歌名"), 9)
+        } catch (e: Exception) { fail("語音辨識失敗", "已嘗試：" + failLog.joinToString("、")) }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 9 || done) return
+        val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
+        if (resultCode == RESULT_OK && text.isNotEmpty()) onHeard(text)
+        else fail("沒聽清楚，請再說一次", if (failLog.isNotEmpty()) "（引擎：" + failLog.joinToString("、") + "）" else "")
     }
 
     private fun onListenError(error: Int) {
@@ -244,7 +305,7 @@ class SpotifyVoiceActivity : Activity() {
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "語音辨識忙碌中，請再試一次"
             else -> "語音辨識失敗（$error）"
         }
-        fail(msg)
+        fail(msg, if (failLog.isNotEmpty()) "已嘗試：" + failLog.joinToString("、") else "")
     }
 
     private fun onHeard(text: String) {

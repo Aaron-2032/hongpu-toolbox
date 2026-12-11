@@ -144,3 +144,58 @@ class SpotifyLogicTest {
         assertEquals("", SpotifyParse.errorReason("not json"))
     }
 }
+
+class RecognizerSelectionTest {
+    private fun e(p: String) = Engine(p, "$p.Svc")
+    private val own = "com.hongpu.autosilent"
+
+    @Test fun excludesOwnPackage() {
+        val r = RecognizerRank.rank(listOf(e(own), e("com.google.android.tts")), own)
+        assertEquals(listOf("com.google.android.tts"), r.map { it.pkg })
+    }
+
+    @Test fun prefersGoogleAppThenTtsOverSystemIntelligenceAndSamsung() {
+        val r = RecognizerRank.rank(listOf(
+            e("com.google.android.as"), e("com.samsung.android.bixby.service"), e("com.google.android.tts"),
+            e(own), e("com.google.android.googlequicksearchbox")), own)
+        assertEquals(listOf("com.google.android.googlequicksearchbox", "com.google.android.tts",
+            "com.samsung.android.bixby.service", "com.google.android.as"), r.map { it.pkg })
+    }
+
+    @Test fun systemIntelligenceLastButStillUsedIfAlone() {
+        assertEquals(listOf("com.google.android.as"), RecognizerRank.rank(listOf(e("com.google.android.as"), e(own)), own).map { it.pkg })
+        assertEquals(listOf("x.other", "com.google.android.as.oss"), RecognizerRank.rank(listOf(e("com.google.android.as.oss"), e("x.other")), own).map { it.pkg })
+        assertTrue(RecognizerRank.rank(listOf(e(own)), own).isEmpty())
+    }
+
+    @Test fun stableOrderForEqualScore() {
+        val r = RecognizerRank.rank(listOf(e("b.vendor"), e("a.vendor")), own)
+        assertEquals(listOf("b.vendor", "a.vendor"), r.map { it.pkg })
+    }
+
+    @Test fun retryableErrors() {
+        listOf(3, 5, 11, 12, 13).forEach { assertTrue(RecognizerPlan.isRetryable(it)) }
+        listOf(1, 2, 4, 6, 7, 8, 9).forEach { assertFalse(RecognizerPlan.isRetryable(it)) }  // 沒說話、網路等不換引擎
+    }
+
+    @Test fun planFallsBackAcrossEnginesAndLanguages() {
+        val ranked = listOf(e("com.google.android.googlequicksearchbox"), e("com.google.android.tts"), e("com.google.android.as"))
+        val p = RecognizerPlan.attempts(ranked, routedToBt = true)
+        // 第一名：zh-TW → 不指定語言 → 手機麥克風；然後第二名 zh-TW → 不指定
+        assertEquals(listOf(
+            Attempt(ranked[0], "zh-TW"), Attempt(ranked[0], null), Attempt(ranked[0], "zh-TW", btOff = true),
+            Attempt(ranked[1], "zh-TW"), Attempt(ranked[1], null),
+            Attempt(ranked[2], "zh-TW"), Attempt(ranked[2], null)), p)
+        // 沒用藍牙麥克風就不需要「改用手機麥克風」那一步
+        assertTrue(RecognizerPlan.attempts(ranked, routedToBt = false).none { it.btOff })
+        assertEquals(2, RecognizerPlan.attempts(ranked.take(1), routedToBt = false).size)
+        assertTrue(RecognizerPlan.attempts(emptyList(), true).isEmpty())
+        assertEquals(8, RecognizerPlan.attempts(List(6) { e("p$it") }, true).size)
+    }
+
+    @Test fun describeShowsEnginePackageAndCode() {
+        assertEquals("Google 11", RecognizerPlan.describe(Attempt(e("com.google.android.googlequicksearchbox"), "zh-TW"), 11))
+        assertEquals("Android 系統智慧 12", RecognizerPlan.describe(Attempt(e("com.google.android.as"), null), 12))
+        assertEquals("Google(手機麥克風) 3", RecognizerPlan.describe(Attempt(e("com.google.android.googlequicksearchbox"), "zh-TW", true), 3))
+    }
+}

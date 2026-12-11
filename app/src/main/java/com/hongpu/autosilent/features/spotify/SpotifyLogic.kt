@@ -184,3 +184,55 @@ object TrackPicker {
         return n.isNotEmpty() && norm(utterance).contains(n)
     }
 }
+
+/** 語音辨識引擎（RecognitionService）。 */
+data class Engine(val pkg: String, val cls: String)
+
+/** 一次嘗試：用哪個引擎、什麼語言（null＝不指定，用手機預設）、是否先關掉藍牙麥克風。 */
+data class Attempt(val engine: Engine, val lang: String?, val btOff: Boolean = false)
+
+object RecognizerRank {
+    /** 越小越優先。Google App／Google 語音服務最優先；系統智慧（on-device）最後。 */
+    fun score(pkg: String): Int = when {
+        pkg == "com.google.android.googlequicksearchbox" -> 0
+        pkg == "com.google.android.tts" -> 1
+        pkg.startsWith("com.google.android.as") -> 9          // Android System Intelligence：常因缺語言包回 12
+        pkg.startsWith("com.google.") -> 2
+        pkg.startsWith("com.samsung.") || pkg.startsWith("com.sec.") -> 5
+        else -> 4
+    }
+
+    /** 排除自己（避免繞回自己的轉接服務），依分數排序（同分維持原順序），同一個類別只留一個。 */
+    fun rank(all: List<Engine>, ownPkg: String): List<Engine> =
+        all.filter { it.pkg != ownPkg }.distinct().withIndex()
+            .sortedWith(compareBy({ score(it.value.pkg) }, { it.index })).map { it.value }
+
+    fun label(pkg: String): String = when {
+        pkg == "com.google.android.googlequicksearchbox" -> "Google"
+        pkg == "com.google.android.tts" -> "Google 語音服務"
+        pkg.startsWith("com.google.android.as") -> "Android 系統智慧"
+        pkg.startsWith("com.samsung.") || pkg.startsWith("com.sec.") -> "Samsung"
+        else -> pkg.substringAfterLast('.')
+    }
+}
+
+object RecognizerPlan {
+    /** 這些錯誤代表「這個引擎／設定不行」，換下一個試：3 音訊、5 用戶端、11 服務斷線、12 不支援語言、13 語言無法使用。 */
+    fun isRetryable(error: Int) = error in setOf(3, 5, 11, 12, 13)
+
+    /**
+     * 嘗試順序：第一名引擎（zh-TW → 不指定語言 → 若用了藍牙麥克風就改用手機麥克風），
+     * 之後每個備用引擎（zh-TW → 不指定語言）。最多 [max] 次；全部失敗再交給系統的語音輸入視窗。
+     */
+    fun attempts(ranked: List<Engine>, routedToBt: Boolean, max: Int = 8): List<Attempt> {
+        val out = ArrayList<Attempt>()
+        ranked.forEachIndexed { i, e ->
+            out += Attempt(e, "zh-TW"); out += Attempt(e, null)
+            if (i == 0 && routedToBt) out += Attempt(e, "zh-TW", btOff = true)
+        }
+        return out.take(max)
+    }
+
+    fun describe(a: Attempt, error: Int) =
+        RecognizerRank.label(a.engine.pkg) + (if (a.btOff) "(手機麥克風)" else "") + " " + error
+}

@@ -53,6 +53,7 @@ class ProxyRecognitionService : RecognitionService() {
 
     override fun onStartListening(intent: Intent, cb: Callback) {
         inner?.destroy(); inner = null
+        // 只轉給「別人的」引擎（Recognizers 已排除本 App），絕不繞回自己
         val target: ComponentName? = Recognizers.pick(this)
         if (target == null) { safe { cb.error(SpeechRecognizer.ERROR_CLIENT) }; return }
         val r = SpeechRecognizer.createSpeechRecognizer(this, target)
