@@ -28,9 +28,11 @@ object AutoSilentPrefs {
     fun btOverride(c: Context) = sp(c).getBoolean("bt_override", true)
     fun setBtOverride(c: Context, v: Boolean) = sp(c).edit().putBoolean("bt_override", v).apply()
     fun quiet(c: Context) = QuietState(
-        sp(c).getBoolean("quiet_active", false), sp(c).getBoolean("bt_last", false), sp(c).getBoolean("bt_norm", false))
+        sp(c).getBoolean("quiet_active", false), sp(c).getBoolean("bt_last", false), sp(c).getBoolean("bt_norm", false),
+        sp(c).getString("quiet_cycle", "") ?: "", sp(c).getString("quiet_dismissed", "") ?: "")
     fun saveQuiet(c: Context, s: QuietState) = sp(c).edit()
-        .putBoolean("quiet_active", s.quietActive).putBoolean("bt_last", s.lastBt).putBoolean("bt_norm", s.normalizedByBt).apply()
+        .putBoolean("quiet_active", s.quietActive).putBoolean("bt_last", s.lastBt).putBoolean("bt_norm", s.normalizedByBt)
+        .putString("quiet_cycle", s.cycle).putString("quiet_dismissed", s.dismissed).apply()
     fun restoreEnabled(c: Context) = sp(c).getBoolean("restore_enabled", true)
     fun setRestoreEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("restore_enabled", v).apply()
     fun silentHour(c: Context) = sp(c).getInt("hour", 23)
@@ -170,7 +172,7 @@ object AutoSilent {
             when (action) {
                 ACTION_SILENT -> synchronized(LOCK) {
                     val override = AutoSilentPrefs.btOverride(c)
-                    val d = QuietPolicy.onSilentAlarm(AutoSilentPrefs.quiet(c), BtAudio.connected(c), override)
+                    val d = QuietPolicy.onSilentAlarm(AutoSilentPrefs.quiet(c), BtAudio.connected(c), override, timeCtx(c))
                     AutoSilentPrefs.saveQuiet(c, d.state)
                     if (d.ringer == RingerAction.NORMAL) {
                         record(c, "🎧 靜音時間到，但藍牙耳機已連線，維持響鈴（斷線後自動靜音）")
@@ -207,27 +209,35 @@ object AutoSilent {
         if (bt != expected) scheduleBtRecheck(c) // 清單還沒更新：25 秒後再確認一次
     }
 
-    fun handleBt(c: Context, bt: Boolean) = synchronized(LOCK) {
-        if (!AutoSilentPrefs.enabled(c) || !AutoSilentPrefs.btOverride(c)) return@synchronized
-        val now = System.currentTimeMillis()
-        val inWindow = ScheduleRules.inQuietWindow(
-            AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c),
-            AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c), now)
-        val d = QuietPolicy.onBtChange(
-            AutoSilentPrefs.quiet(c), bt, true, inWindow,
+    fun timeCtx(c: Context, now: Long = System.currentTimeMillis()) = QuietPolicy.timeCtx(
+        AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c),
+        AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c), AutoSilentPrefs.restoreEnabled(c), now)
+
+    /** 現在是否在靜音期間（由時間推算；只讀，UI 用）。 */
+    fun isQuietNow(c: Context): Boolean =
+        QuietPolicy.isQuiet(AutoSilentPrefs.quiet(c), AutoSilentPrefs.enabled(c), timeCtx(c))
+
+    fun handleBt(c: Context, bt: Boolean) = reconcile(c, bt)
+
+    /**
+     * 對齊現況：打開 App、更新後、開機、打開功能／藍牙開關、藍牙事件都走這裡。
+     * 會依時間補記「靜音期間」，耳機已連著就立刻切回響鈴；白天不會突然把鈴聲切靜音。
+     */
+    fun reconcile(c: Context, bt: Boolean = BtAudio.connected(c)) = synchronized(LOCK) {
+        if (!AutoSilentPrefs.enabled(c)) return@synchronized
+        val d = QuietPolicy.reconcile(
+            AutoSilentPrefs.quiet(c), true, AutoSilentPrefs.btOverride(c), timeCtx(c), bt,
             ringerNormal = currentRinger(c) == AudioManager.RINGER_MODE_NORMAL)
         AutoSilentPrefs.saveQuiet(c, d.state)
         when (d.ringer) {
-            RingerAction.NORMAL -> notify(c, "藍牙耳機已連線", goNormal(c))
+            RingerAction.NORMAL -> notify(c, "藍牙耳機連線中", goNormal(c))
             RingerAction.SILENT -> notify(c, "藍牙耳機已斷線", goSilent(c))
             RingerAction.KEEP -> {}
         }
     }
 
-    /** 開啟功能或藍牙開關、開機、App 更新時：只把「藍牙記錄」對齊現況，不更改鈴聲。 */
-    fun syncBt(c: Context) = synchronized(LOCK) {
-        AutoSilentPrefs.saveQuiet(c, AutoSilentPrefs.quiet(c).copy(lastBt = BtAudio.connected(c)))
-    }
+    /** 相容舊呼叫名稱。 */
+    fun syncBt(c: Context) = reconcile(c)
 
     private fun scheduleBtRecheck(c: Context) {
         val am = c.getSystemService(AlarmManager::class.java)

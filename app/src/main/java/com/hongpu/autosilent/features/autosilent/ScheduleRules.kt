@@ -55,4 +55,14 @@ object ScheduleRules {
             else -> cur in a until b
         }
     }
+
+    /**
+     * 「這一輪靜音期間」的識別碼 = 最近一次靜音開始時間的日期（yyyy-MM-dd）。
+     * 例：週五 23:30、週六 03:00、週六 15:00 都屬於「週五」這一輪；週六 23:00 起是新的一輪。
+     */
+    fun cycleKey(silentH: Int, silentM: Int, now: Long, tz: TimeZone = TimeZone.getDefault()): String {
+        val c = Calendar.getInstance(tz).apply { timeInMillis = now }
+        if (c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE) < silentH * 60 + silentM) c.add(Calendar.DAY_OF_YEAR, -1)
+        return String.format("%04d-%02d-%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+    }
 }

@@ -151,6 +151,7 @@ class AutoSilentActivity : Activity() {
     override fun onResume() {
         super.onResume()
         AutoSilent.scheduleAll(this) // 從設定頁回來時權限可能改變
+        AutoSilent.reconcile(this)   // 對齊現況：晚上才更新／開啟時也能認出靜音期間
         refresh()
     }
 
@@ -186,11 +187,18 @@ class AutoSilentActivity : Activity() {
         btSwitch.isEnabled = on
         val btOn = on && AutoSilentPrefs.btOverride(c)
         val names = BtAudio.names(c)
-        val q = AutoSilentPrefs.quiet(c).quietActive
+        val q = AutoSilent.isQuietNow(c)
+        val btNow = BtAudio.connected(c)
+        val tc = AutoSilent.timeCtx(c)
         val btOk = BtAudio.hasPermission(c)
         btText.text = buildString {
             append(if (BtAudio.connected(c)) "🎧 藍牙耳機：已連線" + (if (names.isNotEmpty()) "（${names.joinToString("、")}）" else "") else "🎧 藍牙耳機：未連線")
-            if (on) append("\n靜音期間：" + if (q) "進行中" else "目前不在靜音期間")
+            if (on) append("\n靜音期間：" + when {
+                !q -> "目前不在靜音期間"
+                btNow && AutoSilentPrefs.btOverride(c) -> "進行中（藍牙耳機連線中，暫時恢復鈴聲）"
+                tc.inWindow -> "進行中（${t(AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))}–${t(AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c))}）"
+                else -> "進行中（延續中，早上不自動恢復）"
+            })
             if (btOn && !btOk) append("\n⚠️ 尚未允許「附近的裝置」：沒有這個權限，Android 不會通知本 App 耳機連線或斷線，這個功能不會運作。")
         }
         btText.setTextColor(if (btOn && !btOk) Ui.ORANGE else Color.DKGRAY)
