@@ -29,6 +29,7 @@ class MainActivity : Activity() {
         super.onResume()
         renderFeatures()
         updateCard.onResume()
+        try { com.hongpu.autosilent.features.spotify.MediaKey.ensureRunning(this) } catch (_: Exception) {}
     }
 
     private fun renderFeatures() {

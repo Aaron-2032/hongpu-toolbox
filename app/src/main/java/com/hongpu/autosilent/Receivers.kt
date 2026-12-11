@@ -26,6 +26,8 @@ class BootReceiver : BroadcastReceiver() {
         try { AutoSilent.scheduleAll(context) } catch (_: Exception) {}
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             try { AutoSilent.syncBt(context) } catch (_: Exception) {}
+            // 點左耳三下：開機／更新後恢復監聽（失敗會記錄原因，下次開 App 再啟動）
+            try { com.hongpu.autosilent.features.spotify.MediaKey.ensureRunning(context) } catch (_: Exception) {}
         }
         // 開機或更新後重畫桌面跑馬燈（只讀本機設定）
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {

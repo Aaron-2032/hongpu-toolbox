@@ -30,11 +30,18 @@ class SpotifyActivity : Activity() {
     private lateinit var idField: android.widget.EditText
     private lateinit var idMsg: TextView
     private var askedMic = false
+    private lateinit var tapSwitch: android.widget.Switch
+    private lateinit var permPill: TextView
+    private lateinit var overlayPill: TextView
+    private lateinit var svcPill: TextView
+    private lateinit var svcRow: Ui.Row
+    private lateinit var lastRow: Ui.Row
+    private val mkListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> runOnUiThread { refreshTap() } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val c = this
-        val col = Ui.page(this, "耳機語音切歌", subtitle = "長按左耳機，說出歌名，Spotify 立刻播放")
+        val col = Ui.page(this, "耳機語音切歌", subtitle = "長按或點三下左耳機，說出歌名，Spotify 立刻播放")
 
         // 狀態總覽
         val g1 = Ui.group(c, col, "狀態", "設好以上三項後，長按左耳機（語音助理）就會出現點歌畫面。鎖定中也能用。")
@@ -56,6 +63,32 @@ class SpotifyActivity : Activity() {
         val g2 = Ui.group(c, col, "第 1 步・設為預設語音助理",
             "在「數位助理應用程式」選「小工具箱」。之後耳機長按左耳（語音助理）就會開啟點歌。若第一次長按出現「選擇應用程式」，請選小工具箱並按「一律」。")
         g2.add(Ui.actionRow(c, "設為手機預設語音助理", Ui.blue(c), R.drawable.ic_assistant) { Assistant.openSettings(c) }.view)
+
+        // 點左耳三下（攔截上一首）
+        val gt = Ui.group(c, col, "觸發方式・點左耳三下（攔截上一首）",
+            "設定步驟：\n" +
+                "1. 小米耳機 App →「耳機操作」，把左耳「點三下」設成「上一首（Previous song）」\n" +
+                "2. 開啟「顯示在其他應用程式上層」，並用電腦執行一次上面的 ADB 授權指令（也可用 Shizuku 授權）\n" +
+                "3. 打開上面的開關\n" +
+                "只在連著藍牙耳機時攔截「上一首」，其他按鍵照常給 Spotify；長按語音助理也照樣能用。")
+        tapSwitch = Ui.switch(c) { on -> onTapToggle(on) }
+        gt.add(Ui.row(c, R.drawable.ic_touch, Ui.pink(c), "點左耳三下開始點歌", null, tapSwitch).view)
+        permPill = Ui.pill(c)
+        gt.add(Ui.row(c, R.drawable.ic_lock, Ui.indigo(c), "媒體鍵監聽權限", null, permPill).view)
+        gt.add(Ui.actionRow(c, "複製 ADB 授權指令", Ui.blue(c), R.drawable.ic_copy) {
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("ADB", MediaKey.ADB_GRANT))
+            Ui.toast(c, "已複製：${MediaKey.ADB_GRANT}")
+        }.view)
+        overlayPill = Ui.pill(c)
+        gt.add(Ui.row(c, R.drawable.ic_apps, Ui.orange(c), "顯示在其他應用程式上層", null, overlayPill, chevron = true) {
+            try { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+            catch (_: Exception) { try { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) } catch (_: Exception) {} }
+        }.view)
+        svcPill = Ui.pill(c)
+        svcRow = Ui.row(c, R.drawable.ic_headset, Ui.green(c), "監聽服務狀態", null, svcPill)
+        gt.add(svcRow.view)
+        lastRow = Ui.row(c, R.drawable.ic_alarm, Ui.gray(c), "最近攔截", "無")
+        gt.add(lastRow.view)
 
         // Spotify 開發者設定
         val g3 = Ui.group(c, col, "第 2 步・建立 Spotify 個人應用（免費，一次就好）",
@@ -96,10 +129,50 @@ class SpotifyActivity : Activity() {
             .apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 20), Ui.dp(c, 16), 0) })
     }
 
-    override fun onResume() { super.onResume(); refresh() }
+    override fun onResume() {
+        super.onResume()
+        MediaKey.ensureRunning(this)
+        MediaKey.prefs(this).registerOnSharedPreferenceChangeListener(mkListener)
+        refresh()
+    }
+
+    override fun onPause() {
+        MediaKey.prefs(this).unregisterOnSharedPreferenceChangeListener(mkListener)
+        super.onPause()
+    }
+
+    private fun onTapToggle(on: Boolean) {
+        if (on && !MediaKey.hasPermission(this)) {
+            Ui.toast(this, "請先用電腦執行一次 ADB 授權指令（已幫你複製）")
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("ADB", MediaKey.ADB_GRANT))
+            Ui.setChecked(tapSwitch, false); return
+        }
+        MediaKey.setEnabled(this, on)
+        if (on && !MediaKey.canOverlay(this)) Ui.toast(this, "建議開啟「顯示在其他應用程式上層」，點三下才能直接跳出點歌畫面")
+        refreshTap()
+    }
+
+    private fun refreshTap() {
+        val c = this
+        val on = MediaKey.enabled(c)
+        Ui.setChecked(tapSwitch, on)
+        val perm = MediaKey.hasPermission(c)
+        Ui.setPill(permPill, if (perm) "已授權" else "未授權", if (perm) Ui.green(c) else Ui.orange(c))
+        val ov = MediaKey.canOverlay(c)
+        Ui.setPill(overlayPill, if (ov) "已允許" else "未允許", if (ov) Ui.green(c) else Ui.orange(c))
+        val st = MediaKey.status(c)
+        when {
+            !on -> { Ui.setPill(svcPill, "未啟動", Ui.gray(c)); Ui.setSubtitle(svcRow, null) }
+            st == "running" -> { Ui.setPill(svcPill, "待命中", Ui.green(c)); Ui.setSubtitle(svcRow, "點三下沒反應時，看下方「最近攔截」有沒有變") }
+            st.startsWith("error:") -> { Ui.setPill(svcPill, "失敗", Ui.red(c)); Ui.setSubtitle(svcRow, st.removePrefix("error:"), Ui.red(c)) }
+            else -> { Ui.setPill(svcPill, "未啟動", Ui.gray(c)); Ui.setSubtitle(svcRow, null) }
+        }
+        Ui.setSubtitle(lastRow, MediaKey.lastText(c))
+    }
 
     private fun refresh() {
         val c = this
+        refreshTap()
         val isAssist = Assistant.isDefault(c)
         Ui.setPill(assistPill, if (isAssist) "已設定" else "未設定", if (isAssist) Ui.green(c) else Ui.orange(c))
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
