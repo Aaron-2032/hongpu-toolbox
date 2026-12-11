@@ -4,101 +4,94 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
-import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
-import android.widget.Button
 import android.widget.EditText
-import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import com.hongpu.autosilent.R
 import com.hongpu.autosilent.core.Ui
 
 class NfcCardActivity : Activity() {
-    private lateinit var nfcText: TextView
-    private lateinit var nfcBtn: Button
+    private lateinit var nfcRow: Ui.Row
+    private lateinit var nfcPill: TextView
     private lateinit var enableSwitch: Switch
     private lateinit var urlEdit: EditText
     private lateinit var urlMsg: TextView
-    private lateinit var countText: TextView
-    private var updating = false
+    private lateinit var countValue: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val c = this
-        val col = Ui.column(c)
-        col.addView(Ui.header(c, "📲 碰一下開官網"))
-        col.addView(Ui.hint(c, "把手機變成 NFC 名片：對方手機一碰，就會跳出你的網址。沒有 NFC 的手機可以掃 QR Code。"))
+        val col = Ui.page(this, "碰一下開官網", subtitle = "對方手機一碰就開你的網址；沒有 NFC 的手機可掃 QR Code")
 
-        col.addView(Ui.button(c, "🪪 開啟名片模式（全螢幕）") { startActivity(Intent(c, NameCardActivity::class.java)) }.apply {
-            textSize = 20f; minHeight = Ui.dp(c, 72)
-        })
-        countText = Ui.body(c); col.addView(countText)
-        col.addView(Ui.button(c, "計數歸零") { NfcCard.resetTaps(c); refresh() })
+        col.addView(Ui.primaryButton(c, "開啟名片模式") { startActivity(Intent(c, NameCardActivity::class.java)) })
 
-        col.addView(Ui.section(c, "NFC 狀態"))
-        nfcText = Ui.body(c); col.addView(nfcText)
-        nfcBtn = Ui.button(c, "開啟 NFC 設定") {
+        val g0 = Ui.group(c, col, "分享", "計數只記在這支手機。")
+        countValue = Ui.value(c)
+        g0.add(Ui.row(c, R.drawable.ic_touch, Ui.blue(c), "已分享", null, countValue).view)
+        g0.add(Ui.actionRow(c, "計數歸零", Ui.red(c), R.drawable.ic_refresh) { NfcCard.resetTaps(c); refresh() }.view)
+
+        val g1 = Ui.group(c, col, "NFC", null)
+        nfcPill = Ui.pill(c)
+        nfcRow = Ui.row(c, R.drawable.ic_nfc, Ui.blue(c), "NFC 狀態", null, nfcPill, chevron = true) {
             try { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) }
             catch (_: Exception) { startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) }
         }
-        col.addView(nfcBtn)
-        enableSwitch = Switch(c).apply {
-            text = "允許感應分享網址"; textSize = 16f
-            setOnCheckedChangeListener { _, on ->
-                if (updating) return@setOnCheckedChangeListener
-                NfcCard.setServiceEnabled(c, on); refresh()
-            }
-        }
-        col.addView(enableSwitch)
+        g1.add(nfcRow.view)
+        enableSwitch = Ui.switch(c) { on -> NfcCard.setServiceEnabled(c, on); refresh() }
+        g1.add(Ui.row(c, R.drawable.ic_link, Ui.green(c), "允許感應分享網址", null, enableSwitch).view)
 
-        col.addView(Ui.section(c, "分享的網址"))
-        urlEdit = EditText(c).apply {
+        val g2 = Ui.group(c, col, "分享的網址", null)
+        urlEdit = Ui.field(c, "https://").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine(); setText(NfcCard.url(c))
         }
-        col.addView(urlEdit)
-        urlMsg = Ui.body(c).apply { textSize = 14f }; col.addView(urlMsg)
-        col.addView(Ui.button(c, "儲存網址") {
+        g2.add(urlEdit, Ui.dp(c, 16))
+        g2.add(Ui.actionRow(c, "儲存網址", Ui.blue(c)) {
             val u = urlEdit.text.toString().trim()
             val err = NfcCard.validate(u)
-            if (err != null) { urlMsg.text = "❌ $err"; urlMsg.setTextColor(Ui.RED) }
-            else { NfcCard.setUrl(c, u); urlMsg.text = "✅ 已儲存"; urlMsg.setTextColor(Ui.GREEN) }
-        })
-        col.addView(Ui.button(c, "恢復預設（${NfcCard.DEFAULT_URL.removePrefix("https://")}）") {
+            if (err != null) { urlMsg.text = err; urlMsg.setTextColor(Ui.red(c)) }
+            else { NfcCard.setUrl(c, u); urlMsg.text = "已儲存"; urlMsg.setTextColor(Ui.green(c)) }
+        }.view, Ui.dp(c, 16))
+        g2.add(Ui.actionRow(c, "恢復預設（${NfcCard.DEFAULT_URL.removePrefix("https://")}）", Ui.blue(c)) {
             NfcCard.setUrl(c, NfcCard.DEFAULT_URL); urlEdit.setText(NfcCard.DEFAULT_URL)
-            urlMsg.text = "✅ 已恢復預設"; urlMsg.setTextColor(Ui.GREEN)
-        })
+            urlMsg.text = "已恢復預設"; urlMsg.setTextColor(Ui.green(c))
+        }.view, Ui.dp(c, 16))
+        urlMsg = g2.footerView ?: Ui.text(c, "", 13f, Ui.label2(c)).apply {
+            setPadding(Ui.dp(c, 16), Ui.dp(c, 7), Ui.dp(c, 16), 0); col.addView(this)
+        }
 
-        col.addView(Ui.section(c, "快速開啟"))
-        col.addView(Ui.button(c, "📌 在桌面加上「名片模式」捷徑") { pinShortcut() })
-        col.addView(Ui.hint(c, "也可以：下拉通知列 → 快速設定的「編輯（鉛筆）」→ 把「名片模式」方塊拖進來，鎖定畫面時也能一鍵打開。長按 App 圖示也有「名片模式」。"))
+        val g3 = Ui.group(c, col, "快速開啟",
+            "也可以在快速設定面板加入「名片模式」方塊（鎖定畫面也能一鍵打開），或長按 App 圖示。")
+        g3.add(Ui.row(c, R.drawable.ic_plus, Ui.indigo(c), "在桌面加上「名片模式」捷徑", chevron = true) { pinShortcut() }.view)
 
-        col.addView(Ui.section(c, "使用方式"))
-        col.addView(Ui.body(c, "1. 保持螢幕亮起並解鎖（名片模式會自動保持亮著）\n2. 讓對方手機背面碰你手機背面中間，停 1～2 秒\n3. iPhone 會跳出通知，請對方點一下即可開啟；Android 會直接開啟瀏覽器\n4. 讀不到時，請對方用相機掃畫面上的 QR Code").apply { textSize = 15f })
-
-        setContentView(ScrollView(c).apply { addView(col) })
+        val g4 = Ui.group(c, col, "使用方式", null)
+        listOf(
+            "保持螢幕亮起並解鎖（名片模式會自動保持亮著）",
+            "讓對方手機背面碰你手機背面中間，停 1～2 秒",
+            "iPhone 會跳出通知，點一下即可開啟；Android 直接開瀏覽器",
+            "讀不到時，請對方用相機掃 QR Code",
+        ).forEachIndexed { i, s -> g4.add(Ui.row(c, null, 0, "${i + 1}. $s").also { it.title.textSize = 15f }.view, Ui.dp(c, 16)) }
     }
 
     override fun onResume() { super.onResume(); refresh() }
 
     private fun refresh() {
         val c = this
-        updating = true
-        enableSwitch.isChecked = NfcCard.isServiceEnabled(c)
-        updating = false
-        countText.text = "已分享 ${NfcCard.taps(c)} 次（只記在這支手機）"
+        Ui.setChecked(enableSwitch, NfcCard.isServiceEnabled(c))
+        countValue.text = "${NfcCard.taps(c)} 次"
         val a = NfcCard.adapter(c)
         when {
-            a == null -> { nfcText.text = "❌ 這支手機不支援 NFC（只能用 QR Code）"; nfcText.setTextColor(Ui.RED); nfcBtn.visibility = View.GONE }
-            !NfcCard.hasHce(c) -> { nfcText.text = "❌ 這支手機不支援 NFC 模擬卡片（只能用 QR Code）"; nfcText.setTextColor(Ui.RED); nfcBtn.visibility = View.GONE }
-            !a.isEnabled -> { nfcText.text = "⚠️ NFC 已關閉，請點下方按鈕開啟"; nfcText.setTextColor(Ui.ORANGE); nfcBtn.visibility = View.VISIBLE }
-            else -> { nfcText.text = "✅ NFC 已開啟"; nfcText.setTextColor(Ui.GREEN); nfcBtn.visibility = View.GONE }
+            a == null -> { Ui.setPill(nfcPill, "不支援", Ui.red(c)); Ui.setSubtitle(nfcRow, "只能用 QR Code") }
+            !NfcCard.hasHce(c) -> { Ui.setPill(nfcPill, "不支援", Ui.red(c)); Ui.setSubtitle(nfcRow, "不支援模擬卡片，只能用 QR Code") }
+            !a.isEnabled -> { Ui.setPill(nfcPill, "已關閉", Ui.orange(c)); Ui.setSubtitle(nfcRow, "點此開啟 NFC") }
+            else -> { Ui.setPill(nfcPill, "已開啟", Ui.green(c)); Ui.setSubtitle(nfcRow, null) }
         }
+        enableSwitch.isEnabled = a != null && NfcCard.hasHce(c)
     }
 
     private fun pinShortcut() {

@@ -111,7 +111,8 @@ object Updater {
             ?: run { apk.delete(); throw Exception("更新檔格式錯誤") }
         val fail = { msg: String -> apk.delete(); throw Exception(msg) }
         if (archive.packageName != c.packageName) fail("更新檔不是本 App")
-        if (archive.longVersionCode <= BuildConfig.VERSION_CODE.toLong()) fail("更新檔版本沒有比較新")
+        val code = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else @Suppress("DEPRECATION") archive.versionCode.toLong()
+        if (code <= BuildConfig.VERSION_CODE.toLong()) fail("更新檔版本沒有比較新")
         if (Build.VERSION.SDK_INT >= 28) {
             val mine = pm.getPackageInfo(c.packageName, flags).signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet()
             val theirs = archive.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet()

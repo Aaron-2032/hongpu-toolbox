@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Apple 系統色（淺色模式）。深色模式在 values-night。 -->
+<resources>
+    <color name="bg_grouped">#F2F2F7</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_2">#E9E9EE</color>
+    <color name="label">#000000</color>
+    <color name="label_2">#993C3C43</color>
+    <color name="label_3">#4D3C3C43</color>
+    <color name="separator">#C6C6C8</color>
+    <color name="fill">#1F787880</color>
+    <color name="sys_blue">#007AFF</color>
+    <color name="sys_green">#34C759</color>
+    <color name="sys_orange">#FF9500</color>
+    <color name="sys_red">#FF3B30</color>
+    <color name="sys_indigo">#5856D6</color>
+    <color name="sys_teal">#30B0C7</color>
+    <color name="sys_pink">#FF2D55</color>
+    <color name="sys_gray">#8E8E93</color>
+    <color name="switch_off">#E9E9EA</color>
+    <color name="surface_seg">#FFFFFF</color>
+</resources>

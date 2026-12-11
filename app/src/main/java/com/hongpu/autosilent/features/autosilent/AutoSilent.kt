@@ -92,7 +92,7 @@ object AutoSilent {
                 "無法調整鈴聲（缺少權限）"
             }
         }
-        record(c, "🔕 $msg")
+        record(c, msg)
         return msg
     }
 
@@ -105,7 +105,7 @@ object AutoSilent {
         } catch (e: SecurityException) {
             "無法從靜音恢復響鈴（缺少權限）"
         }
-        record(c, "🔔 $msg")
+        record(c, msg)
         return msg
     }
 
@@ -118,9 +118,8 @@ object AutoSilent {
         if (!AutoSilentPrefs.enabled(c)) return "未啟用"
         val s = String.format(Locale.TAIWAN, "%02d:%02d 靜音", AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))
         val r = if (AutoSilentPrefs.restoreEnabled(c))
-            String.format(Locale.TAIWAN, "・平日 %02d:%02d 恢復響鈴", AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c)) else ""
-        val b = if (AutoSilentPrefs.btOverride(c)) "・戴藍牙耳機時響鈴" else ""
-        return "✅ 已啟用：$s$r$b"
+            String.format(Locale.TAIWAN, "・平日 %02d:%02d 恢復", AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c)) else ""
+        return "$s$r"
     }
 
     // ---------- 排程 ----------
@@ -175,7 +174,7 @@ object AutoSilent {
                     val d = QuietPolicy.onSilentAlarm(AutoSilentPrefs.quiet(c), BtAudio.connected(c), override, timeCtx(c))
                     AutoSilentPrefs.saveQuiet(c, d.state)
                     if (d.ringer == RingerAction.NORMAL) {
-                        record(c, "🎧 靜音時間到，但藍牙耳機已連線，維持響鈴（斷線後自動靜音）")
+                        record(c, "靜音時間到，但藍牙耳機已連線，維持響鈴（斷線後自動靜音）")
                         notify(c, "靜音時間到", "藍牙耳機連線中，維持響鈴；耳機斷線後自動靜音")
                         goNormal(c)
                     } else notify(c, "已自動靜音", goSilent(c))

@@ -56,5 +56,5 @@ object NfcCard {
     fun nfcOn(c: Context) = adapter(c)?.isEnabled == true
 
     fun summary(c: Context): String =
-        if (isServiceEnabled(c)) "✅ 已開啟・已分享 ${taps(c)} 次" else "未開啟"
+        if (isServiceEnabled(c)) "已開啟・已分享 ${taps(c)} 次" else "未開啟"
 }

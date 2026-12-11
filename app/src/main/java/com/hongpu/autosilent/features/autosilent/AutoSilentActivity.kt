@@ -4,122 +4,117 @@ import android.app.Activity
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
-import android.widget.Button
-import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import com.hongpu.autosilent.R
 import com.hongpu.autosilent.core.Ui
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class AutoSilentActivity : Activity() {
-    private lateinit var statusText: TextView
-    private lateinit var nextText: TextView
-    private lateinit var lastText: TextView
+    private lateinit var ringerRow: Ui.Row
+    private lateinit var ringerValue: TextView
+    private lateinit var quietRow: Ui.Row
+    private lateinit var quietPill: TextView
+    private lateinit var nextRow: Ui.Row
     private lateinit var enableSwitch: Switch
     private lateinit var restoreSwitch: Switch
-    private lateinit var silentTimeBtn: Button
-    private lateinit var ringTimeBtn: Button
-    private lateinit var permText: TextView
-    private lateinit var permBtn: Button
-    private lateinit var exactText: TextView
-    private lateinit var exactBtn: Button
-    private lateinit var batteryText: TextView
-    private lateinit var batteryBtn: Button
+    private lateinit var silentRow: Ui.Row
+    private lateinit var silentValue: TextView
+    private lateinit var ringRow: Ui.Row
+    private lateinit var ringValue: TextView
     private lateinit var btSwitch: Switch
-    private lateinit var btText: TextView
-    private lateinit var btPermBtn: Button
-    private var updating = false
+    private lateinit var btRow: Ui.Row
+    private lateinit var btValue: TextView
+    private lateinit var btPermRow: Ui.Row
+    private lateinit var btPermPill: TextView
+    private lateinit var permPill: TextView
+    private lateinit var exactRow: Ui.Row
+    private lateinit var exactPill: TextView
+    private lateinit var batteryPill: TextView
+    private lateinit var lastText: TextView
+    private var askedBt = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val c = this
-        val col = Ui.column(c)
-        col.addView(Ui.header(c, "🔕 自動靜音"))
-        col.addView(Ui.hint(c, "每晚把鈴聲切成靜音；週一至週五早上自動恢復響鈴，週六、週日維持靜音。只調整鈴聲模式，不會開啟勿擾模式；鬧鐘照常會響。"))
+        val col = Ui.page(this, "自動靜音", subtitle = "只切換鈴聲，不開勿擾；鬧鐘照常會響")
 
-        col.addView(Ui.section(c, "目前狀態"))
-        statusText = Ui.body(c); col.addView(statusText)
-        nextText = Ui.body(c); col.addView(nextText)
-        lastText = Ui.body(c).apply { textSize = 14f; setTextColor(Color.DKGRAY) }; col.addView(lastText)
+        // 目前狀態
+        val gs = Ui.group(c, col, "目前狀態", null)
+        ringerValue = Ui.value(c)
+        ringerRow = Ui.row(c, R.drawable.ic_bell, Ui.blue(c), "鈴聲模式", null, ringerValue); gs.add(ringerRow.view)
+        quietPill = Ui.pill(c)
+        quietRow = Ui.row(c, R.drawable.ic_moon, Ui.indigo(c), "靜音期間", null, quietPill); gs.add(quietRow.view)
+        nextRow = Ui.row(c, R.drawable.ic_alarm, Ui.orange(c), "下次排程", null); gs.add(nextRow.view)
 
-        col.addView(Ui.section(c, "每日排程"))
-        enableSwitch = Switch(c).apply {
-            text = "啟用每日自動靜音"; textSize = 16f
-            setOnCheckedChangeListener { _, on ->
-                if (updating) return@setOnCheckedChangeListener
-                AutoSilentPrefs.setEnabled(c, on); AutoSilent.scheduleAll(c)
-                if (on) AutoSilent.syncBt(c)
-                refresh()
-            }
+        // 排程
+        val g1 = Ui.group(c, col, "排程", "週六、週日早上不自動恢復響鈴。")
+        enableSwitch = Ui.switch(c) { on ->
+            AutoSilentPrefs.setEnabled(c, on); AutoSilent.scheduleAll(c)
+            if (on) AutoSilent.reconcile(c)
+            refresh()
         }
-        col.addView(enableSwitch)
-        silentTimeBtn = Ui.button(c, "") {
+        g1.add(Ui.row(c, R.drawable.ic_bell_off, Ui.indigo(c), "每日自動靜音", null, enableSwitch).view)
+        silentValue = Ui.value(c)
+        silentRow = Ui.row(c, R.drawable.ic_moon, Ui.indigo(c), "靜音時間", null, silentValue, chevron = true) {
             pick(AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c)) { h, m -> AutoSilentPrefs.setSilentTime(c, h, m) }
         }
-        col.addView(silentTimeBtn)
-        restoreSwitch = Switch(c).apply {
-            text = "平日早上自動恢復響鈴（僅週一至週五）"; textSize = 16f
-            setOnCheckedChangeListener { _, on ->
-                if (updating) return@setOnCheckedChangeListener
-                AutoSilentPrefs.setRestoreEnabled(c, on); AutoSilent.scheduleAll(c); refresh()
-            }
-        }
-        col.addView(restoreSwitch)
-        ringTimeBtn = Ui.button(c, "") {
+        g1.add(silentRow.view)
+        restoreSwitch = Ui.switch(c) { on -> AutoSilentPrefs.setRestoreEnabled(c, on); AutoSilent.scheduleAll(c); refresh() }
+        g1.add(Ui.row(c, R.drawable.ic_sun, Ui.orange(c), "平日早上恢復響鈴", "週一至週五", restoreSwitch).view)
+        ringValue = Ui.value(c)
+        ringRow = Ui.row(c, R.drawable.ic_alarm, Ui.orange(c), "恢復時間", null, ringValue, chevron = true) {
             pick(AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c)) { h, m -> AutoSilentPrefs.setRingTime(c, h, m) }
         }
-        col.addView(ringTimeBtn)
+        g1.add(ringRow.view)
 
-        col.addView(Ui.section(c, "🎧 藍牙耳機"))
-        btSwitch = Switch(c).apply {
-            text = "藍牙耳機連線時恢復鈴聲"; textSize = 16f
-            setOnCheckedChangeListener { _, on ->
-                if (updating) return@setOnCheckedChangeListener
-                AutoSilentPrefs.setBtOverride(c, on)
-                if (on) { AutoSilent.syncBt(c); askBtPermission() }
-                refresh()
-            }
+        // 藍牙耳機
+        val g2 = Ui.group(c, col, "藍牙耳機", "靜音期間戴上藍牙耳機就切回一般鈴聲，斷線再回到靜音。手錶、手環不會觸發；平日早上恢復響鈴後不再作用。")
+        btSwitch = Ui.switch(c) { on ->
+            AutoSilentPrefs.setBtOverride(c, on)
+            if (on) { AutoSilent.reconcile(c); askBtPermission() }
+            refresh()
         }
-        col.addView(btSwitch)
-        col.addView(Ui.hint(c, "靜音時間開始後，戴上藍牙耳機就切回一般鈴聲，斷線再回到靜音。只認耳機／藍牙喇叭等音訊裝置，手錶、手環不會觸發。平日早上恢復響鈴後，耳機斷線不會再靜音。"))
-        btText = Ui.body(c); col.addView(btText)
-        btPermBtn = Ui.button(c, "允許「附近的裝置」權限") { askBtPermission(true) }
-        col.addView(btPermBtn)
+        g2.add(Ui.row(c, R.drawable.ic_headset, Ui.green(c), "連線時恢復鈴聲", null, btSwitch).view)
+        btValue = Ui.value(c)
+        btRow = Ui.row(c, R.drawable.ic_bluetooth, Ui.blue(c), "耳機", null, btValue); g2.add(btRow.view)
+        btPermPill = Ui.pill(c)
+        btPermRow = Ui.row(c, R.drawable.ic_lock, Ui.orange(c), "附近的裝置權限", "沒有它就收不到耳機連線通知", btPermPill, chevron = true) { askBtPermission(true) }
+        g2.add(btPermRow.view)
 
-        col.addView(Ui.section(c, "權限"))
-        permText = Ui.body(c); col.addView(permText)
-        permBtn = Ui.button(c, "開啟權限設定（找到「小工具箱」並允許）") {
+        // 權限
+        val g3 = Ui.group(c, col, "權限", "「靜音權限」在系統裡叫「勿擾存取權」，本 App 只用它切靜音，不會開啟勿擾。")
+        permPill = Ui.pill(c)
+        g3.add(Ui.row(c, R.drawable.ic_bell_off, Ui.red(c), "靜音權限", null, permPill, chevron = true) {
             safeStart(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        }.view)
+        exactPill = Ui.pill(c)
+        exactRow = Ui.row(c, R.drawable.ic_alarm, Ui.orange(c), "精準鬧鐘", null, exactPill, chevron = true) {
+            if (Build.VERSION.SDK_INT >= 31) safeStart(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
         }
-        col.addView(permBtn)
-        exactText = Ui.body(c); col.addView(exactText)
-        exactBtn = Ui.button(c, "開啟「鬧鐘與提醒」權限") {
-            if (Build.VERSION.SDK_INT >= 31)
-                safeStart(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
-        }
-        col.addView(exactBtn)
-        batteryText = Ui.body(c); col.addView(batteryText)
-        batteryBtn = Ui.button(c, "允許在背景執行（不限制電池）") {
+        g3.add(exactRow.view)
+        batteryPill = Ui.pill(c)
+        g3.add(Ui.row(c, R.drawable.ic_battery, Ui.green(c), "背景執行", null, batteryPill, chevron = true) {
             @Suppress("BatteryLife")
             val ok = safeStart(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")), true)
             if (!ok) safeStart(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }.view)
+
+        // 測試
+        val g4 = Ui.group(c, col, "測試", null)
+        g4.add(Ui.actionRow(c, "立即靜音", Ui.blue(c), R.drawable.ic_bell_off) { Ui.toast(c, AutoSilent.goSilent(c)); refresh() }.view)
+        g4.add(Ui.actionRow(c, "立即恢復響鈴", Ui.blue(c), R.drawable.ic_bell) { Ui.toast(c, AutoSilent.goNormal(c)); refresh() }.view)
+        lastText = g4.footerView ?: Ui.text(c, "", 13f, Ui.label2(c)).apply {
+            setPadding(Ui.dp(c, 16), Ui.dp(c, 7), Ui.dp(c, 16), 0); col.addView(this)
         }
-        col.addView(batteryBtn)
-
-        col.addView(Ui.section(c, "測試"))
-        col.addView(Ui.button(c, "🔕 立即靜音") { Ui.toast(c, AutoSilent.goSilent(c)); refresh() })
-        col.addView(Ui.button(c, "🔔 立即恢復響鈴") { Ui.toast(c, AutoSilent.goNormal(c)); refresh() })
-
-        setContentView(ScrollView(c).apply { addView(col) })
 
         // 第一次進來：通知與「附近的裝置」一次問完（Android 同時只能跳一個詢問）
         val need = ArrayList<String>()
@@ -133,18 +128,17 @@ class AutoSilentActivity : Activity() {
     private fun askBtPermission(fromButton: Boolean = false) {
         if (BtAudio.hasPermission(this)) return
         // 若被拒絕兩次，系統不會再跳詢問，改帶使用者去 App 權限頁
-        if (fromButton && !shouldShowRequestPermissionRationale(android.Manifest.permission.BLUETOOTH_CONNECT) && askedBt) {
+        if (fromButton && askedBt && !shouldShowRequestPermissionRationale(android.Manifest.permission.BLUETOOTH_CONNECT)) {
             safeStart(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             return
         }
         askedBt = true
         requestPermissions(arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT), 2)
     }
-    private var askedBt = false
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (BtAudio.hasPermission(this)) AutoSilent.syncBt(this)
+        if (BtAudio.hasPermission(this)) AutoSilent.reconcile(this)
         refresh()
     }
 
@@ -156,74 +150,66 @@ class AutoSilentActivity : Activity() {
     }
 
     private fun t(h: Int, m: Int) = String.format(Locale.TAIWAN, "%02d:%02d", h, m)
-    private fun fmt(ms: Long) = SimpleDateFormat("M月d日（E）HH:mm", Locale.TAIWAN).format(Date(ms))
+    private fun fmt(ms: Long) = SimpleDateFormat("M/d（E）HH:mm", Locale.TAIWAN).format(Date(ms))
 
     private fun refresh() {
         val c = this
-        updating = true
-        enableSwitch.isChecked = AutoSilentPrefs.enabled(c)
-        restoreSwitch.isChecked = AutoSilentPrefs.restoreEnabled(c)
-        btSwitch.isChecked = AutoSilentPrefs.btOverride(c)
-        updating = false
         val on = AutoSilentPrefs.enabled(c)
-        silentTimeBtn.text = "🌙 靜音時間：${t(AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))}（點此修改）"
-        ringTimeBtn.text = "☀️ 早上 ${t(AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c))} 恢復鈴聲（僅週一至週五，點此修改時間）"
-        silentTimeBtn.isEnabled = on
-        restoreSwitch.isEnabled = on
-        ringTimeBtn.isEnabled = on && AutoSilentPrefs.restoreEnabled(c)
+        Ui.setChecked(enableSwitch, on)
+        Ui.setChecked(restoreSwitch, AutoSilentPrefs.restoreEnabled(c))
+        Ui.setChecked(btSwitch, AutoSilentPrefs.btOverride(c))
+        restoreSwitch.isEnabled = on; btSwitch.isEnabled = on
+        silentRow.view.isEnabled = on; silentRow.view.alpha = if (on) 1f else 0.4f
+        val ringOn = on && AutoSilentPrefs.restoreEnabled(c)
+        ringRow.view.isEnabled = ringOn; ringRow.view.alpha = if (ringOn) 1f else 0.4f
+        silentValue.text = t(AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))
+        ringValue.text = t(AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c))
 
-        var s = "鈴聲模式：${AutoSilent.ringerName(AutoSilent.currentRinger(c))}"
-        if (AutoSilent.dndActive(c)) s += "\n（系統目前顯示勿擾中，部分手機切靜音時會自動連動，屬正常現象）"
-        statusText.text = s
-
-        nextText.text = if (!on) "每日排程：未啟用" else buildString {
-            append("下次靜音：${fmt(AutoSilentPrefs.next(c, "silent"))}")
-            val r = AutoSilentPrefs.next(c, "ring")
-            if (r > 0) append("\n下次恢復響鈴：${fmt(r)}（週六、週日不恢復）")
-            if (!AutoSilentPrefs.exact(c)) append("\n（非精準排程，可能延遲幾分鐘）")
-        }
-        lastText.text = "上次執行：" + (AutoSilentPrefs.lastRun(c) ?: "尚無紀錄")
-
-        btSwitch.isEnabled = on
-        val btOn = on && AutoSilentPrefs.btOverride(c)
-        val names = BtAudio.names(c)
+        // 狀態
+        ringerValue.text = AutoSilent.ringerName(AutoSilent.currentRinger(c))
+        Ui.setSubtitle(ringerRow, if (AutoSilent.dndActive(c)) "系統顯示勿擾中（部分手機會與靜音連動，屬正常）" else null)
         val q = AutoSilent.isQuietNow(c)
         val btNow = BtAudio.connected(c)
         val tc = AutoSilent.timeCtx(c)
-        val btOk = BtAudio.hasPermission(c)
-        btText.text = buildString {
-            append(if (BtAudio.connected(c)) "🎧 藍牙耳機：已連線" + (if (names.isNotEmpty()) "（${names.joinToString("、")}）" else "") else "🎧 藍牙耳機：未連線")
-            if (on) append("\n靜音期間：" + when {
-                !q -> "目前不在靜音期間"
-                btNow && AutoSilentPrefs.btOverride(c) -> "進行中（藍牙耳機連線中，暫時恢復鈴聲）"
-                tc.inWindow -> "進行中（${t(AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))}–${t(AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c))}）"
-                else -> "進行中（延續中，早上不自動恢復）"
-            })
-            if (btOn && !btOk) append("\n⚠️ 尚未允許「附近的裝置」：沒有這個權限，Android 不會通知本 App 耳機連線或斷線，這個功能不會運作。")
+        val window = "${t(AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))}–${t(AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c))}"
+        when {
+            !on -> { Ui.setPill(quietPill, "未啟用", Ui.gray(c)); Ui.setSubtitle(quietRow, null) }
+            !q -> { Ui.setPill(quietPill, "未進行", Ui.gray(c)); Ui.setSubtitle(quietRow, "目前不在靜音期間") }
+            btNow && AutoSilentPrefs.btOverride(c) -> { Ui.setPill(quietPill, "進行中", Ui.indigo(c)); Ui.setSubtitle(quietRow, "藍牙耳機連線中，暫時恢復鈴聲") }
+            tc.inWindow -> { Ui.setPill(quietPill, "進行中", Ui.indigo(c)); Ui.setSubtitle(quietRow, window) }
+            else -> { Ui.setPill(quietPill, "進行中", Ui.indigo(c)); Ui.setSubtitle(quietRow, "延續中（早上不自動恢復）") }
         }
-        btText.setTextColor(if (btOn && !btOk) Ui.ORANGE else Color.DKGRAY)
-        btPermBtn.visibility = if (btOn && !btOk) View.VISIBLE else View.GONE
+        nextRow.view.visibility = if (on) View.VISIBLE else View.GONE
+        Ui.setSubtitle(nextRow, buildString {
+            append("靜音 ${fmt(AutoSilentPrefs.next(c, "silent"))}")
+            val r = AutoSilentPrefs.next(c, "ring")
+            if (r > 0) append("\n恢復 ${fmt(r)}")
+            if (!AutoSilentPrefs.exact(c)) append("\n非精準排程，可能延遲幾分鐘")
+        })
 
+        // 藍牙
+        val names = BtAudio.names(c)
+        btValue.text = if (btNow) (names.firstOrNull() ?: "已連線") else "未連線"
+        btValue.setTextColor(if (btNow) Ui.green(c) else Ui.label2(c))
+        val btOk = BtAudio.hasPermission(c)
+        btPermRow.view.visibility = if (on && AutoSilentPrefs.btOverride(c) && !btOk) View.VISIBLE else View.GONE
+        Ui.setPill(btPermPill, "允許", Ui.orange(c))
+
+        // 權限
         val perm = AutoSilent.hasPolicyAccess(c)
-        permText.text = if (perm) "✅ 靜音權限：已允許"
-        else "⚠️ 靜音權限：未允許\nAndroid 規定 App 要把手機切成「完全靜音」必須有這個權限（設定裡叫「勿擾存取權」）。本 App 只用它來切靜音，不會開啟勿擾。沒有它的話，晚上只能改成震動。"
-        permText.setTextColor(if (perm) Ui.GREEN else Ui.ORANGE)
-        permBtn.visibility = if (perm) View.GONE else View.VISIBLE
-
+        Ui.setPill(permPill, if (perm) "已允許" else "未允許", if (perm) Ui.green(c) else Ui.orange(c))
         val exact = AutoSilent.canExact(c)
-        exactText.text = if (exact) "✅ 精準鬧鐘：可使用" else "⚠️ 精準鬧鐘：未允許（時間可能延遲幾分鐘）"
-        exactText.setTextColor(if (exact) Ui.GREEN else Ui.ORANGE)
-        exactBtn.visibility = if (exact || Build.VERSION.SDK_INT < 31) View.GONE else View.VISIBLE
-
+        exactRow.view.visibility = if (Build.VERSION.SDK_INT >= 31) View.VISIBLE else View.GONE
+        Ui.setPill(exactPill, if (exact) "可使用" else "未允許", if (exact) Ui.green(c) else Ui.orange(c))
         val ign = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-        batteryText.text = if (ign) "✅ 電池最佳化：已排除（背景較可靠）" else "⚠️ 電池最佳化：受限制（部分手機可能延遲或不執行）"
-        batteryText.setTextColor(if (ign) Ui.GREEN else Ui.ORANGE)
-        batteryBtn.visibility = if (ign) View.GONE else View.VISIBLE
+        Ui.setPill(batteryPill, if (ign) "不受限制" else "受限制", if (ign) Ui.green(c) else Ui.orange(c))
+
+        lastText.text = "上次執行：" + (AutoSilentPrefs.lastRun(c) ?: "尚無紀錄")
     }
 
     private fun pick(h: Int, m: Int, save: (Int, Int) -> Unit) {
         TimePickerDialog(this, { _, nh, nm ->
-            save(nh, nm); AutoSilent.scheduleAll(this); refresh()
+            save(nh, nm); AutoSilent.scheduleAll(this); AutoSilent.reconcile(this); refresh()
             Ui.toast(this, "已設定為 ${t(nh, nm)}")
         }, h, m, true).show()
     }

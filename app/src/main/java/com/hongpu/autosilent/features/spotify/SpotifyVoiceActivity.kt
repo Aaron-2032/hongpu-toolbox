@@ -1,0 +1,337 @@
+package com.hongpu.autosilent.features.spotify
+
+import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.hongpu.autosilent.R
+import kotlin.concurrent.thread
+
+/**
+ * 語音點歌畫面（耳機長按左耳 → 這裡）。
+ * 深色高對比、字大，騎車時一眼看得懂：請說出歌名… → 你說的話 → 正在播放：歌名 - 歌手。
+ *
+ * 音訊流程：取得短暫音訊焦點（Spotify 暫停）→ 麥克風改用藍牙耳機 → 提示音 → 語音辨識
+ *          → 一辨識完就「先」還原音訊路由、放開焦點（Spotify 才會用高音質 A2DP 播放）→ 搜尋並播放。
+ */
+class SpotifyVoiceActivity : Activity() {
+    companion object { const val EXTRA_FROM_ASSIST = "from_assist" }
+
+    private val h = Handler(Looper.getMainLooper())
+    private lateinit var am: AudioManager
+    private var focus: AudioFocusRequest? = null
+    private var recognizer: SpeechRecognizer? = null
+    private var routed = false
+    private var scoLegacy = false
+    private var done = false
+
+    private lateinit var status: TextView
+    private lateinit var heard: TextView
+    private lateinit var detail: TextView
+    private lateinit var micRing: FrameLayout
+    private lateinit var retryBtn: TextView
+    private var pulse: ObjectAnimator? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        am = getSystemService(AudioManager::class.java)
+        // 鎖定畫面上也能用（只會搜尋並播放歌曲，不會打開其他東西）
+        if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
+        else @Suppress("DEPRECATION") window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        buildUi()
+        start()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun tv(s: String, sp: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+        text = s; setTextSize(TypedValue.COMPLEX_UNIT_SP, sp); setTextColor(color); gravity = Gravity.CENTER
+        if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(Color.BLACK); setPadding(dp(24), dp(56), dp(24), dp(32))
+        }
+        micRing = FrameLayout(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(10, 132, 255)) }
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_mic); setColorFilter(Color.WHITE) },
+                FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
+        }
+        root.addView(micRing, LinearLayout.LayoutParams(dp(120), dp(120)).apply { topMargin = dp(24) })
+        status = tv("準備中…", 30f, Color.WHITE, true).apply { setPadding(0, dp(36), 0, dp(10)) }
+        root.addView(status)
+        heard = tv("", 24f, Color.rgb(235, 235, 245)).apply { setPadding(0, dp(6), 0, dp(6)) }
+        root.addView(heard)
+        detail = tv("", 17f, Color.argb(153, 235, 235, 245))
+        root.addView(detail)
+        root.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        retryBtn = bigButton("重說一次", Color.rgb(10, 132, 255), Color.WHITE) { restart() }
+        root.addView(retryBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(64)))
+        root.addView(bigButton("取消", Color.rgb(44, 44, 46), Color.WHITE) { cancelAll() },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(64)).apply { topMargin = dp(12) })
+        setContentView(root)
+    }
+
+    private fun bigButton(s: String, bg: Int, fg: Int, onClick: () -> Unit) = tv(s, 20f, fg, true).apply {
+        background = GradientDrawable().apply { setColor(bg); cornerRadius = dp(16).toFloat() }
+        setOnClickListener { onClick() }
+    }
+
+    private fun setState(s: String, color: Int = Color.WHITE, heardText: String? = null, det: String = "") {
+        status.text = s; status.setTextColor(color)
+        if (heardText != null) heard.text = heardText
+        detail.text = det
+    }
+
+    private fun startPulse(on: Boolean) {
+        pulse?.cancel()
+        if (!on) { micRing.scaleX = 1f; micRing.scaleY = 1f; micRing.alpha = 0.45f; return }
+        micRing.alpha = 1f
+        pulse = ObjectAnimator.ofPropertyValuesHolder(micRing,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.12f), PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.12f)).apply {
+            duration = 650; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE; start()
+        }
+    }
+
+    // ---------- 流程 ----------
+
+    private fun start() {
+        done = false
+        retryBtn.visibility = View.GONE
+        heard.text = ""
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            if (isLocked()) { fail("尚未允許麥克風", "請解鎖後打開小工具箱 →「耳機語音切歌」允許麥克風"); return }
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7); return
+        }
+        if (!Spotify.isLinked(this)) { fail("尚未連結 Spotify", "請到小工具箱 →「耳機語音切歌」完成設定"); return }
+        if (!SpeechRecognizer.isRecognitionAvailable(this) && Recognizers.pick(this) == null) {
+            fail("這支手機沒有語音辨識服務", "請安裝或啟用 Google App"); return
+        }
+        requestFocus()
+        routeMicToBluetooth()
+        setState("請說出歌名…", det = "例如：周杰倫 晴天")
+        // 等藍牙麥克風接通再提示音、開始聽
+        h.postDelayed({ if (!done) { chime(); h.postDelayed({ if (!done) listen() }, 220) } }, if (routed) 650 else 150)
+    }
+
+    /** 畫面已開著又長按一次耳機：重新聽。 */
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        h.removeCallbacksAndMessages(null)
+        restart()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == 7 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) start()
+        else fail("需要麥克風權限才能聽你說話")
+    }
+
+    private fun isLocked() = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+
+    private fun requestFocus() {
+        val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+        focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener { }.build()
+        try { am.requestAudioFocus(focus!!) } catch (_: Exception) {}
+    }
+
+    private fun routeMicToBluetooth() {
+        routed = false
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val dev = am.availableCommunicationDevices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                }
+                if (dev != null) routed = am.setCommunicationDevice(dev)
+            } else {
+                @Suppress("DEPRECATION")
+                if (am.isBluetoothScoAvailableOffCall && am.getDevices(AudioManager.GET_DEVICES_INPUTS).any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }) {
+                    am.startBluetoothSco(); am.isBluetoothScoOn = true; scoLegacy = true; routed = true
+                }
+            }
+        } catch (_: Exception) { routed = false }
+    }
+
+    /** 一定要在 Spotify 開始播放「之前」呼叫：還原成一般音訊路由（A2DP 立體聲）並放開焦點。 */
+    private fun releaseAudio() {
+        try {
+            if (Build.VERSION.SDK_INT >= 31) { if (routed) am.clearCommunicationDevice() }
+            else if (scoLegacy) { @Suppress("DEPRECATION") run { am.isBluetoothScoOn = false; am.stopBluetoothSco() }; scoLegacy = false }
+        } catch (_: Exception) {}
+        routed = false
+        focus?.let { try { am.abandonAudioFocusRequest(it) } catch (_: Exception) {} }
+        focus = null
+    }
+
+    private fun chime() {
+        try {
+            val stream = if (routed) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
+            val tg = ToneGenerator(stream, 55)
+            tg.startTone(ToneGenerator.TONE_PROP_ACK, 160)
+            h.postDelayed({ tg.release() }, 400)
+        } catch (_: Exception) {}
+    }
+
+    private fun listen() {
+        recognizer?.destroy()
+        val target = Recognizers.pick(this)
+        val r = if (target != null) SpeechRecognizer.createSpeechRecognizer(this, target) else SpeechRecognizer.createSpeechRecognizer(this)
+        recognizer = r
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) { startPulse(true) }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() { startPulse(false); setState("辨識中…") }
+            override fun onError(error: Int) { startPulse(false); if (!done) onListenError(error) }
+            override fun onPartialResults(partialResults: Bundle?) {
+                partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { heard.text = "「$it」" }
+            }
+            override fun onResults(results: Bundle?) {
+                startPulse(false)
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                if (text.isEmpty()) onListenError(SpeechRecognizer.ERROR_NO_MATCH) else onHeard(text)
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-TW")
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "zh-TW")
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+        try { r.startListening(i) } catch (e: Exception) { fail("無法啟動語音辨識", e.message ?: "") }
+    }
+
+    private fun onListenError(error: Int) {
+        releaseAudio()
+        val msg = when (error) {
+            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "沒聽清楚，請再說一次"
+            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "網路不穩，無法辨識"
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "需要麥克風權限"
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "語音辨識忙碌中，請再試一次"
+            else -> "語音辨識失敗（$error）"
+        }
+        fail(msg)
+    }
+
+    private fun onHeard(text: String) {
+        releaseAudio() // 先還原音訊，Spotify 播放才會是高音質
+        recognizer?.destroy(); recognizer = null
+        setState("搜尋中…", heardText = "「$text」")
+        thread {
+            try {
+                var picked: Track? = null
+                var firstHit: Track? = null
+                for (q in QueryCleaner.candidates(text)) {
+                    val list = Spotify.search(this, q)
+                    if (list.isEmpty()) continue
+                    if (firstHit == null) firstHit = TrackPicker.best(text, list)
+                    val best = TrackPicker.best(text, list)
+                    if (best != null && TrackPicker.matches(text, best)) { picked = best; break }
+                }
+                val track = picked ?: firstHit
+                if (track == null) { ui { fail("找不到「${QueryCleaner.clean(text)}」") }; return@thread }
+                ui { setState("正在開始播放…", det = "${track.name} - ${track.artists}") }
+                var result = Spotify.play(this, track.uri)
+                if (result == Spotify.Play.NO_DEVICE) result = wakeSpotifyAndPlay(track)
+                if (result == Spotify.Play.OK) ui { playing(track) }
+                else ui { openInSpotify(track) }
+            } catch (e: Exception) {
+                ui { fail(e.message ?: "發生錯誤") }
+            }
+        }
+    }
+
+    /** Spotify 完全沒開：開啟 Spotify，等它出現在裝置清單後再播放。 */
+    private fun wakeSpotifyAndPlay(track: Track): Spotify.Play {
+        if (isLocked()) return Spotify.Play.NO_DEVICE
+        val launch = packageManager.getLaunchIntentForPackage(Spotify.SPOTIFY_PKG) ?: return Spotify.Play.NO_DEVICE
+        ui { setState("正在開啟 Spotify…", det = "${track.name} - ${track.artists}") }
+        try { startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { return Spotify.Play.NO_DEVICE }
+        val body = "{\"uris\":[\"${track.uri}\"]}"
+        repeat(8) {
+            Thread.sleep(1000)
+            try { if (Spotify.playOnAnyDevice(this, body)) return Spotify.Play.OK } catch (_: Exception) {}
+        }
+        return Spotify.Play.NO_DEVICE
+    }
+
+    private fun openInSpotify(track: Track) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("spotify:track:${track.id}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            setState("已在 Spotify 開啟", Color.rgb(48, 209, 88), det = "${track.name} - ${track.artists}\n請按播放")
+            finishSoon(1500)
+        } catch (_: Exception) { fail("找不到可播放的裝置", "請先打開 Spotify 再試一次") }
+    }
+
+    private fun playing(track: Track) {
+        done = true
+        setState("正在播放", Color.rgb(48, 209, 88), det = "")
+        heard.text = track.name
+        detail.text = track.artists
+        finishSoon(1500)
+    }
+
+    private fun fail(msg: String, det: String = "") {
+        releaseAudio()
+        startPulse(false)
+        setState(msg, Color.rgb(255, 69, 58), det = det)
+        retryBtn.visibility = View.VISIBLE
+    }
+
+    private fun restart() {
+        recognizer?.cancel()
+        start()
+    }
+
+    private fun cancelAll() {
+        done = true
+        recognizer?.cancel()
+        releaseAudio()
+        finish()
+    }
+
+    private fun finishSoon(ms: Long) { h.postDelayed({ if (!isFinishing) finish() }, ms) }
+    private fun ui(f: () -> Unit) = runOnUiThread { if (!isDestroyed) f() }
+
+    override fun onDestroy() {
+        h.removeCallbacksAndMessages(null)
+        pulse?.cancel()
+        recognizer?.destroy(); recognizer = null
+        releaseAudio()
+        super.onDestroy()
+    }
+}

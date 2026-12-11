@@ -16,78 +16,76 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.view.animation.LinearInterpolator
-import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.SeekBar
-import android.widget.Switch
 import android.widget.TextView
+import com.hongpu.autosilent.R
 import com.hongpu.autosilent.core.Ui
 
 class MarqueeActivity : Activity() {
     private lateinit var style: MarqueeStyle
     private lateinit var preview: PreviewView
-    private lateinit var status: TextView
+    private lateinit var statusPill: TextView
     private lateinit var msg: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val c = this
         style = Marquee.load(c)
-        val col = Ui.column(c)
-        col.addView(Ui.header(c, "📜 桌面跑馬燈"))
-        col.addView(Ui.hint(c, "在桌面放一條會捲動的文字：今日待辦、提醒自己的一句話都可以。螢幕關閉時會自動停止，不耗電。"))
+        val col = Ui.page(this, "桌面跑馬燈", subtitle = "桌面上一行會捲動的文字；螢幕關閉時自動停止")
 
+        val gp = Ui.group(c, col, "預覽", null)
         preview = PreviewView(c).apply { s = style }
-        col.addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 64)).apply { topMargin = Ui.dp(c, 14) })
-        status = Ui.body(c).apply { setTextColor(Ui.GREEN) }; col.addView(status)
+        gp.card.addView(Ui.padded(c, preview, 14, 14).apply {
+            preview.layoutParams = android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 60))
+        })
+        statusPill = Ui.pill(c)
+        gp.add(Ui.row(c, R.drawable.ic_apps, Ui.orange(c), "桌面", null, statusPill).view)
 
-        col.addView(Ui.section(c, "文字"))
-        col.addView(EditText(c).apply {
-            setText(style.text); minLines = 2; hint = "輸入要捲動的文字（最多 300 字）"
+        val gt = Ui.group(c, col, "文字", "最多 300 字。表情符號在桌面上會變成單色。")
+        gt.add(Ui.field(c, "今日待辦、提醒自己的一句話…").apply {
+            setText(style.text); minLines = 2
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
                 override fun afterTextChanged(e: Editable?) { set(style.copy(text = e.toString().take(300))) }
             })
-        })
+        }, Ui.dp(c, 16))
 
-        col.addView(Ui.section(c, "文字顏色"))
-        col.addView(swatches(Marquee.TEXT_COLORS) { set(style.copy(textColor = it)) })
-        col.addView(Ui.section(c, "背景顏色"))
-        col.addView(swatches(Marquee.BG_COLORS) { set(style.copy(bgColor = it)) })
+        val gc = Ui.group(c, col, "顏色", null)
+        gc.add(labeled("文字", swatches(Marquee.TEXT_COLORS, style.textColor) { set(style.copy(textColor = it)) }), Ui.dp(c, 16))
+        gc.add(labeled("背景", swatches(Marquee.BG_COLORS, style.bgColor) { set(style.copy(bgColor = it)) }), Ui.dp(c, 16))
 
-        col.addView(Ui.section(c, "細節"))
-        col.addView(slider("字體大小", 12, 40, style.sizeSp, "sp") { set(style.copy(sizeSp = it)) })
-        col.addView(slider("背景不透明度", 0, 100, style.bgAlpha, "%") { set(style.copy(bgAlpha = it)) })
-        col.addView(Switch(c).apply {
-            text = "粗體"; textSize = 16f; isChecked = style.bold
-            setOnCheckedChangeListener { _, on -> set(style.copy(bold = on)) }
-        })
-        col.addView(Ui.body(c, "圓角"))
-        col.addView(choices(listOf(0 to "直角", 8 to "小", 16 to "中", 28 to "大", 99 to "膠囊"), style.radius) { set(style.copy(radius = it)) })
-        col.addView(Ui.body(c, "速度"))
-        col.addView(choices(Marquee.SPEEDS, style.speed) { set(style.copy(speed = it)) })
+        val gd = Ui.group(c, col, "樣式", null)
+        gd.add(slider("字體大小", 12, 40, style.sizeSp, "sp") { set(style.copy(sizeSp = it)) }, Ui.dp(c, 16))
+        gd.add(slider("背景不透明度", 0, 100, style.bgAlpha, "%") { set(style.copy(bgAlpha = it)) }, Ui.dp(c, 16))
+        gd.add(Ui.row(c, null, 0, "粗體", null, Ui.switch(c) { on -> set(style.copy(bold = on)) }.apply { Ui.setChecked(this, style.bold) }).view, Ui.dp(c, 16))
+        gd.add(labeled("圓角", Ui.segmented(c, listOf(0 to "直角", 8 to "小", 16 to "中", 28 to "大", 99 to "膠囊"), style.radius) { set(style.copy(radius = it)) }), Ui.dp(c, 16))
+        gd.add(labeled("速度", Ui.segmented(c, Marquee.SPEEDS, style.speed) { set(style.copy(speed = it)) }), Ui.dp(c, 16))
 
-        msg = Ui.body(c)
-        col.addView(Ui.button(c, "✅ 套用到桌面") { apply() }.apply { textSize = 18f; minHeight = Ui.dp(c, 60) })
+        col.addView(Ui.primaryButton(c, "套用到桌面") { apply() })
+        msg = Ui.text(c, "", 13f, Ui.label2(c)).apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 8), Ui.dp(c, 16), 0) }
         col.addView(msg)
-        col.addView(Ui.button(c, "➕ 把跑馬燈加到桌面") { pin() })
-        col.addView(Ui.hint(c, "也可以手動加：長按桌面空白處 → 小工具 → 小工具箱 → 桌面跑馬燈。放好後可以長按拉寬、拉高。點一下跑馬燈會回到這個設定頁。\n※ 表情符號在桌面上會變成單色。"))
 
-        setContentView(ScrollView(c).apply { addView(col) })
+        val ga = Ui.group(c, col, null, "也可以長按桌面空白處 → 小工具 → 小工具箱 → 桌面跑馬燈。放好後可長按拉寬、拉高；點一下跑馬燈會回到這裡。")
+        ga.add(Ui.row(c, R.drawable.ic_plus, Ui.blue(c), "把跑馬燈加到桌面", chevron = true) { pin() }.view)
     }
 
-    override fun onResume() { super.onResume(); status.text = Marquee.summary(this) }
+    override fun onResume() { super.onResume(); refreshStatus() }
 
-    private fun set(s: MarqueeStyle) { style = s; preview.s = s; msg.text = "（尚未套用）"; msg.setTextColor(Color.GRAY) }
+    private fun refreshStatus() {
+        val n = Marquee.widgetIds(this).size
+        Ui.setPill(statusPill, if (n > 0) "$n 個" else "尚未加入", if (n > 0) Ui.green(this) else Ui.gray(this))
+    }
+
+    private fun set(s: MarqueeStyle) { style = s; preview.s = s; msg.text = "尚未套用"; msg.setTextColor(Ui.label2(this)) }
 
     private fun apply() {
         Marquee.save(this, style.copy(text = Marquee.cleanText(style.text)))
         MarqueeWidgetProvider.updateAll(this)
         val n = Marquee.widgetIds(this).size
-        msg.text = if (n > 0) "✅ 已更新桌面上的 $n 個跑馬燈" else "✅ 已儲存；請按下方按鈕把跑馬燈加到桌面"
-        msg.setTextColor(Ui.GREEN)
+        msg.text = if (n > 0) "已更新桌面上的 $n 個跑馬燈" else "已儲存，請把跑馬燈加到桌面"
+        msg.setTextColor(Ui.green(this)); refreshStatus()
     }
 
     private fun pin() {
@@ -98,41 +96,51 @@ class MarqueeActivity : Activity() {
         if (!ok) Ui.toast(this, "這個桌面不支援自動加入，請長按桌面 → 小工具 → 小工具箱 → 桌面跑馬燈")
     }
 
-    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-
-    private fun swatches(colors: List<Int>, pick: (Int) -> Unit) = row().apply {
-        for (col in colors) addView(View(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; setColor(col); setStroke(Ui.dp(context, 2), Color.LTGRAY)
-            }
-            setOnClickListener { pick(col) }
-            contentDescription = "顏色"
-        }, LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)).apply { rightMargin = Ui.dp(context, 10) })
+    private fun labeled(label: String, v: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(Ui.dp(context, 16), Ui.dp(context, 10), Ui.dp(context, 16), Ui.dp(context, 12))
+        addView(Ui.text(context, label, 15f, Ui.label2(context)).apply { setPadding(0, 0, 0, Ui.dp(context, 8)) })
+        addView(v)
     }
 
-    private fun <T> choices(opts: List<Pair<T, String>>, current: T, pick: (T) -> Unit): LinearLayout {
-        val r = row()
-        val btns = opts.map { (v, label) -> Ui.button(this, label) {}.also { b -> b.tag = v } }
-        fun mark(sel: T) = btns.forEach { it.alpha = if (it.tag == sel) 1f else 0.45f }
-        btns.forEach { b ->
-            @Suppress("UNCHECKED_CAST")
-            b.setOnClickListener { val v = b.tag as T; mark(v); pick(v) }
-            r.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    private fun swatches(colors: List<Int>, current: Int, pick: (Int) -> Unit): LinearLayout {
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val dots = colors.map { col ->
+            View(this).apply { tag = col; setOnClickListener { pick(col); mark(r, col) }; contentDescription = "顏色" }
         }
-        mark(current)
+        dots.forEach { r.addView(it, LinearLayout.LayoutParams(0, Ui.dp(this, 36), 1f).apply { marginEnd = Ui.dp(this@MarqueeActivity, 10) }) }
+        mark(r, current)
         return r
     }
 
+    private fun mark(r: LinearLayout, sel: Int) {
+        for (i in 0 until r.childCount) {
+            val v = r.getChildAt(i); val col = v.tag as Int
+            v.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(col)
+                if (col == sel) setStroke(Ui.dp(this@MarqueeActivity, 3), Ui.blue(this@MarqueeActivity))
+                else setStroke(Ui.dp(this@MarqueeActivity, 1), getColor(R.color.separator))
+            }
+        }
+    }
+
     private fun slider(label: String, min: Int, max: Int, value: Int, unit: String, onChange: (Int) -> Unit): LinearLayout {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val t = Ui.body(this, "$label：$value$unit")
-        box.addView(t)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(context, 16), Ui.dp(context, 10), Ui.dp(context, 16), Ui.dp(context, 6))
+        }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        head.addView(Ui.text(this, label, 17f), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val v = Ui.value(this, "$value$unit"); head.addView(v)
+        box.addView(head)
         box.addView(SeekBar(this).apply {
             this.max = max - min; progress = value - min
+            progressTintList = android.content.res.ColorStateList.valueOf(Ui.blue(context))
+            thumbTintList = android.content.res.ColorStateList.valueOf(Ui.blue(context))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                     if (!fromUser) return
-                    t.text = "$label：${p + min}$unit"; onChange(p + min)
+                    v.text = "${p + min}$unit"; onChange(p + min)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {}

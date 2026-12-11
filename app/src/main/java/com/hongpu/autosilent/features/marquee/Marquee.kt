@@ -62,7 +62,7 @@ object Marquee {
 
     fun summary(c: Context): String {
         val n = widgetIds(c).size
-        return if (n > 0) "✅ 桌面上有 $n 個跑馬燈" else "尚未放到桌面"
+        return if (n > 0) "桌面上有 $n 個跑馬燈" else "尚未放到桌面"
     }
 
     fun layoutFor(speed: String) = when (speed) {

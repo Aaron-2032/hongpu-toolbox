@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 預設數位助理設定：sessionService 與 recognitionService 為系統必填 -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.hongpu.autosilent.features.spotify.AssistSessionService"
+    android:recognitionService="com.hongpu.autosilent.features.spotify.ProxyRecognitionService"
+    android:settingsActivity="com.hongpu.autosilent.features.spotify.SpotifyActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true" />

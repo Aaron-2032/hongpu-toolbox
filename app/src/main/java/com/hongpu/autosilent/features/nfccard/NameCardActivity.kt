@@ -29,12 +29,12 @@ class NameCardActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var countText: TextView
     private lateinit var nfcWarn: TextView
-    private lateinit var nfcBtn: Button
+    private lateinit var nfcBtn: TextView
     private lateinit var qr: ImageView
     private lateinit var urlText: TextView
     private val handler = Handler(Looper.getMainLooper())
     private var lastCount = -1
-    private val bg = Color.rgb(18, 24, 38)
+    private val bg = Color.BLACK
 
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == NfcCard.KEY_TAPS) runOnUiThread { onCount() }
@@ -61,24 +61,25 @@ class NameCardActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(bg); setPadding(Ui.dp(c, 20), Ui.dp(c, 24), Ui.dp(c, 20), Ui.dp(c, 24))
         }
-        root.addView(tv("📲 碰一下，或掃 QR Code", 24f, bold = true))
+        root.addView(tv("碰一下，或掃 QR Code", 24f, bold = true))
         root.addView(tv("請對方把手機背面，靠在你手機背面中間", 16f, Color.LTGRAY).apply { setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 12)) })
 
         val side = (resources.displayMetrics.widthPixels * 0.78).toInt()
-        qr = ImageView(c).apply { setBackgroundColor(Color.WHITE) }
+        qr = ImageView(c).apply {
+            background = Ui.rounded(Color.WHITE, Ui.dpf(c, 20f)); val p = Ui.dp(c, 14); setPadding(p, p, p, p)
+        }
         root.addView(qr, LinearLayout.LayoutParams(side, side))
         urlText = tv("", 15f, Color.LTGRAY).apply { setPadding(0, Ui.dp(c, 8), 0, 0) }
         root.addView(urlText)
 
-        countText = tv("", 22f, Color.rgb(129, 199, 132), bold = true).apply { setPadding(0, Ui.dp(c, 16), 0, Ui.dp(c, 4)) }
+        countText = tv("", 22f, Color.rgb(48, 209, 88), bold = true).apply { setPadding(0, Ui.dp(c, 16), 0, Ui.dp(c, 4)) }
         root.addView(countText)
-        nfcWarn = tv("⚠️ NFC 未開啟，現在只能用 QR Code", 16f, Color.rgb(255, 183, 77))
+        nfcWarn = tv("NFC 未開啟，現在只能用 QR Code", 16f, Color.rgb(255, 159, 10))
         root.addView(nfcWarn)
-        nfcBtn = Button(c).apply {
-            text = "開啟 NFC 設定"; isAllCaps = false
-            setOnClickListener { try { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) } catch (_: Exception) {} }
+        nfcBtn = Ui.tintedButton(c, "開啟 NFC 設定", Color.rgb(10, 132, 255)) {
+            try { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) } catch (_: Exception) {}
         }
-        root.addView(nfcBtn)
+        root.addView(nfcBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(c, 8) })
 
         val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(c, 16), 0, 0) }
         row.addView(AntennaView(c), LinearLayout.LayoutParams(Ui.dp(c, 70), Ui.dp(c, 110)))
@@ -87,9 +88,9 @@ class NameCardActivity : Activity() {
         })
         root.addView(row)
 
-        root.addView(Button(c).apply {
-            text = "結束名片模式"; isAllCaps = false; setOnClickListener { finish() }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(c, 20) })
+        root.addView(tv("結束名片模式", 18f, Color.WHITE, bold = true).apply {
+            background = Ui.rounded(Color.rgb(44, 44, 46), Ui.dpf(c, 14f)); setOnClickListener { finish() }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 56)).apply { topMargin = Ui.dp(c, 24) })
 
         setContentView(ScrollView(c).apply { setBackgroundColor(bg); isFillViewport = true; addView(root) })
     }
@@ -102,7 +103,7 @@ class NameCardActivity : Activity() {
         val nfcOk = NfcCard.nfcOn(this) && NfcCard.hasHce(this)
         nfcWarn.visibility = if (nfcOk) View.GONE else View.VISIBLE
         nfcBtn.visibility = if (NfcCard.adapter(this) != null && !NfcCard.nfcOn(this)) View.VISIBLE else View.GONE
-        if (NfcCard.adapter(this) == null) nfcWarn.text = "⚠️ 這支手機不支援 NFC，請用 QR Code"
+        if (NfcCard.adapter(this) == null) nfcWarn.text = "這支手機不支援 NFC，請用 QR Code"
         lastCount = NfcCard.taps(this)
         showCount()
         NfcCard.prefs(this).registerOnSharedPreferenceChangeListener(listener)
@@ -129,8 +130,8 @@ class NameCardActivity : Activity() {
         val n = NfcCard.taps(this)
         if (n <= lastCount) { lastCount = n; showCount(); return }
         lastCount = n
-        countText.text = "✅ 已傳送！第 $n 位"
-        root.setBackgroundColor(Color.rgb(27, 94, 32))
+        countText.text = "已傳送・第 $n 位"
+        root.setBackgroundColor(Color.rgb(16, 92, 40))
         try {
             @Suppress("DEPRECATION")
             getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(120, VibrationEffect.DEFAULT_AMPLITUDE))

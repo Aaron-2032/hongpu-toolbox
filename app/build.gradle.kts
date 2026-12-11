@@ -48,9 +48,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // 只在本機產生 UI 截圖時使用（SCREENSHOTS=1）；正式發佈的建置與測試不受影響
+    if (System.getenv("SCREENSHOTS") == "1") {
+        testOptions.unitTests.isIncludeAndroidResources = true
+        sourceSets.getByName("test").java.srcDir("src/screenshotTest/java")
+    }
 }
 
 dependencies {
     implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    if (System.getenv("SCREENSHOTS") == "1") testImplementation("org.robolectric:robolectric:4.13")
 }
