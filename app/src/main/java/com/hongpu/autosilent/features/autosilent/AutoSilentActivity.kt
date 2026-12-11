@@ -34,6 +34,9 @@ class AutoSilentActivity : Activity() {
     private lateinit var exactBtn: Button
     private lateinit var batteryText: TextView
     private lateinit var batteryBtn: Button
+    private lateinit var btSwitch: Switch
+    private lateinit var btText: TextView
+    private lateinit var btPermBtn: Button
     private var updating = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,7 +56,9 @@ class AutoSilentActivity : Activity() {
             text = "啟用每日自動靜音"; textSize = 16f
             setOnCheckedChangeListener { _, on ->
                 if (updating) return@setOnCheckedChangeListener
-                AutoSilentPrefs.setEnabled(c, on); AutoSilent.scheduleAll(c); refresh()
+                AutoSilentPrefs.setEnabled(c, on); AutoSilent.scheduleAll(c)
+                if (on) AutoSilent.syncBt(c)
+                refresh()
             }
         }
         col.addView(enableSwitch)
@@ -73,6 +78,22 @@ class AutoSilentActivity : Activity() {
             pick(AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c)) { h, m -> AutoSilentPrefs.setRingTime(c, h, m) }
         }
         col.addView(ringTimeBtn)
+
+        col.addView(Ui.section(c, "🎧 藍牙耳機"))
+        btSwitch = Switch(c).apply {
+            text = "藍牙耳機連線時恢復鈴聲"; textSize = 16f
+            setOnCheckedChangeListener { _, on ->
+                if (updating) return@setOnCheckedChangeListener
+                AutoSilentPrefs.setBtOverride(c, on)
+                if (on) { AutoSilent.syncBt(c); askBtPermission() }
+                refresh()
+            }
+        }
+        col.addView(btSwitch)
+        col.addView(Ui.hint(c, "靜音時間開始後，戴上藍牙耳機就切回一般鈴聲，斷線再回到靜音。只認耳機／藍牙喇叭等音訊裝置，手錶、手環不會觸發。平日早上恢復響鈴後，耳機斷線不會再靜音。"))
+        btText = Ui.body(c); col.addView(btText)
+        btPermBtn = Ui.button(c, "允許「附近的裝置」權限") { askBtPermission(true) }
+        col.addView(btPermBtn)
 
         col.addView(Ui.section(c, "權限"))
         permText = Ui.body(c); col.addView(permText)
@@ -100,9 +121,31 @@ class AutoSilentActivity : Activity() {
 
         setContentView(ScrollView(c).apply { addView(col) })
 
+        // 第一次進來：通知與「附近的裝置」一次問完（Android 同時只能跳一個詢問）
+        val need = ArrayList<String>()
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+        ) need += android.Manifest.permission.POST_NOTIFICATIONS
+        if (AutoSilentPrefs.btOverride(c) && !BtAudio.hasPermission(c)) need += android.Manifest.permission.BLUETOOTH_CONNECT
+        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 1)
+    }
+
+    private fun askBtPermission(fromButton: Boolean = false) {
+        if (BtAudio.hasPermission(this)) return
+        // 若被拒絕兩次，系統不會再跳詢問，改帶使用者去 App 權限頁
+        if (fromButton && !shouldShowRequestPermissionRationale(android.Manifest.permission.BLUETOOTH_CONNECT) && askedBt) {
+            safeStart(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            return
+        }
+        askedBt = true
+        requestPermissions(arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT), 2)
+    }
+    private var askedBt = false
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (BtAudio.hasPermission(this)) AutoSilent.syncBt(this)
+        refresh()
     }
 
     override fun onResume() {
@@ -119,6 +162,7 @@ class AutoSilentActivity : Activity() {
         updating = true
         enableSwitch.isChecked = AutoSilentPrefs.enabled(c)
         restoreSwitch.isChecked = AutoSilentPrefs.restoreEnabled(c)
+        btSwitch.isChecked = AutoSilentPrefs.btOverride(c)
         updating = false
         val on = AutoSilentPrefs.enabled(c)
         silentTimeBtn.text = "🌙 靜音時間：${t(AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))}（點此修改）"
@@ -138,6 +182,19 @@ class AutoSilentActivity : Activity() {
             if (!AutoSilentPrefs.exact(c)) append("\n（非精準排程，可能延遲幾分鐘）")
         }
         lastText.text = "上次執行：" + (AutoSilentPrefs.lastRun(c) ?: "尚無紀錄")
+
+        btSwitch.isEnabled = on
+        val btOn = on && AutoSilentPrefs.btOverride(c)
+        val names = BtAudio.names(c)
+        val q = AutoSilentPrefs.quiet(c).quietActive
+        val btOk = BtAudio.hasPermission(c)
+        btText.text = buildString {
+            append(if (BtAudio.connected(c)) "🎧 藍牙耳機：已連線" + (if (names.isNotEmpty()) "（${names.joinToString("、")}）" else "") else "🎧 藍牙耳機：未連線")
+            if (on) append("\n靜音期間：" + if (q) "進行中" else "目前不在靜音期間")
+            if (btOn && !btOk) append("\n⚠️ 尚未允許「附近的裝置」：沒有這個權限，Android 不會通知本 App 耳機連線或斷線，這個功能不會運作。")
+        }
+        btText.setTextColor(if (btOn && !btOk) Ui.ORANGE else Color.DKGRAY)
+        btPermBtn.visibility = if (btOn && !btOk) View.VISIBLE else View.GONE
 
         val perm = AutoSilent.hasPolicyAccess(c)
         permText.text = if (perm) "✅ 靜音權限：已允許"

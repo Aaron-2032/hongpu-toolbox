@@ -39,4 +39,20 @@ object ScheduleRules {
         }
         return t
     }
+
+    /**
+     * 現在是否在夜間靜音區間（靜音時間 ～ 早上恢復時間，可跨午夜）。
+     * 例：23:00～08:00 → 23:30、03:00 是；12:00、周六 15:00 不是。
+     */
+    fun inQuietWindow(silentH: Int, silentM: Int, ringH: Int, ringM: Int, now: Long, tz: TimeZone = TimeZone.getDefault()): Boolean {
+        val c = Calendar.getInstance(tz).apply { timeInMillis = now }
+        val cur = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+        val a = silentH * 60 + silentM
+        val b = ringH * 60 + ringM
+        return when {
+            a == b -> false
+            a > b -> cur >= a || cur < b
+            else -> cur in a until b
+        }
+    }
 }

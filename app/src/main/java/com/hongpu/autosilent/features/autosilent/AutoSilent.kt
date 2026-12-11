@@ -20,7 +20,17 @@ import java.util.Locale
 object AutoSilentPrefs {
     private fun sp(c: Context) = c.getSharedPreferences("auto_silent", Context.MODE_PRIVATE)
     fun enabled(c: Context) = sp(c).getBoolean("enabled", false)
-    fun setEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("enabled", v).apply()
+    fun setEnabled(c: Context, v: Boolean) {
+        sp(c).edit().putBoolean("enabled", v).apply()
+        if (!v) saveQuiet(c, QuietState()) // 關閉功能：立刻結束靜音期間，藍牙事件不再有任何動作
+    }
+    // v2.4：藍牙耳機連線時恢復鈴聲
+    fun btOverride(c: Context) = sp(c).getBoolean("bt_override", true)
+    fun setBtOverride(c: Context, v: Boolean) = sp(c).edit().putBoolean("bt_override", v).apply()
+    fun quiet(c: Context) = QuietState(
+        sp(c).getBoolean("quiet_active", false), sp(c).getBoolean("bt_last", false), sp(c).getBoolean("bt_norm", false))
+    fun saveQuiet(c: Context, s: QuietState) = sp(c).edit()
+        .putBoolean("quiet_active", s.quietActive).putBoolean("bt_last", s.lastBt).putBoolean("bt_norm", s.normalizedByBt).apply()
     fun restoreEnabled(c: Context) = sp(c).getBoolean("restore_enabled", true)
     fun setRestoreEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("restore_enabled", v).apply()
     fun silentHour(c: Context) = sp(c).getInt("hour", 23)
@@ -40,6 +50,9 @@ object AutoSilentPrefs {
 object AutoSilent {
     const val ACTION_SILENT = "com.hongpu.autosilent.SILENCE" // 與 v1 相同，才能取消舊排程
     const val ACTION_RING = "com.hongpu.autosilent.RING"
+    const val ACTION_BT_RECHECK = "com.hongpu.autosilent.BT_RECHECK"
+    private const val REQ_BT_RECHECK = 2301
+    private val LOCK = Any()
     private const val REQ_SILENT = 2300
     private const val REQ_RING = 800
     private const val CHANNEL = "silence_events"
@@ -104,7 +117,8 @@ object AutoSilent {
         val s = String.format(Locale.TAIWAN, "%02d:%02d 靜音", AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))
         val r = if (AutoSilentPrefs.restoreEnabled(c))
             String.format(Locale.TAIWAN, "・平日 %02d:%02d 恢復響鈴", AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c)) else ""
-        return "✅ 已啟用：$s$r"
+        val b = if (AutoSilentPrefs.btOverride(c)) "・戴藍牙耳機時響鈴" else ""
+        return "✅ 已啟用：$s$r$b"
     }
 
     // ---------- 排程 ----------
@@ -149,18 +163,76 @@ object AutoSilent {
 
     /** 鬧鐘響起時呼叫。 */
     fun onAlarm(c: Context, action: String?) {
+        if (action == ACTION_BT_RECHECK) {
+            handleBt(c, BtAudio.connected(c)); return
+        }
         if (AutoSilentPrefs.enabled(c)) {
             when (action) {
-                ACTION_SILENT -> notify(c, "已自動靜音", goSilent(c))
-                ACTION_RING -> when {
-                    !AutoSilentPrefs.restoreEnabled(c) -> {}
-                    // 雙重保險：萬一在週六、週日被觸發（例如改時間），也不恢復響鈴
-                    ScheduleRules.isWeekend(System.currentTimeMillis()) -> {}
-                    else -> notify(c, "已恢復響鈴", goNormal(c))
+                ACTION_SILENT -> synchronized(LOCK) {
+                    val override = AutoSilentPrefs.btOverride(c)
+                    val d = QuietPolicy.onSilentAlarm(AutoSilentPrefs.quiet(c), BtAudio.connected(c), override)
+                    AutoSilentPrefs.saveQuiet(c, d.state)
+                    if (d.ringer == RingerAction.NORMAL) {
+                        record(c, "🎧 靜音時間到，但藍牙耳機已連線，維持響鈴（斷線後自動靜音）")
+                        notify(c, "靜音時間到", "藍牙耳機連線中，維持響鈴；耳機斷線後自動靜音")
+                        goNormal(c)
+                    } else notify(c, "已自動靜音", goSilent(c))
+                }
+                ACTION_RING -> synchronized(LOCK) {
+                    val d = QuietPolicy.onRingAlarm(
+                        AutoSilentPrefs.quiet(c), BtAudio.connected(c),
+                        // 雙重保險：萬一在週六、週日被觸發（例如改時間），也不恢復響鈴
+                        weekend = ScheduleRules.isWeekend(System.currentTimeMillis()),
+                        restoreEnabled = AutoSilentPrefs.restoreEnabled(c),
+                    )
+                    AutoSilentPrefs.saveQuiet(c, d.state)
+                    if (d.ringer == RingerAction.NORMAL) notify(c, "已恢復響鈴", goNormal(c))
                 }
             }
         }
         scheduleAll(c) // 排下一天
+    }
+
+    // ---------- 藍牙耳機 ----------
+
+    /** 收到藍牙廣播後：等系統的音訊裝置清單跟上（最多約 7 秒），再依「實際狀態」處理。 */
+    fun onBluetoothEvent(c: Context, expected: Boolean) {
+        var bt = BtAudio.connected(c)
+        val end = System.currentTimeMillis() + 7000
+        while (bt != expected && System.currentTimeMillis() < end) {
+            try { Thread.sleep(400) } catch (_: InterruptedException) { break }
+            bt = BtAudio.connected(c)
+        }
+        handleBt(c, bt)
+        if (bt != expected) scheduleBtRecheck(c) // 清單還沒更新：25 秒後再確認一次
+    }
+
+    fun handleBt(c: Context, bt: Boolean) = synchronized(LOCK) {
+        if (!AutoSilentPrefs.enabled(c) || !AutoSilentPrefs.btOverride(c)) return@synchronized
+        val now = System.currentTimeMillis()
+        val inWindow = ScheduleRules.inQuietWindow(
+            AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c),
+            AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c), now)
+        val d = QuietPolicy.onBtChange(
+            AutoSilentPrefs.quiet(c), bt, true, inWindow,
+            ringerNormal = currentRinger(c) == AudioManager.RINGER_MODE_NORMAL)
+        AutoSilentPrefs.saveQuiet(c, d.state)
+        when (d.ringer) {
+            RingerAction.NORMAL -> notify(c, "藍牙耳機已連線", goNormal(c))
+            RingerAction.SILENT -> notify(c, "藍牙耳機已斷線", goSilent(c))
+            RingerAction.KEEP -> {}
+        }
+    }
+
+    /** 開啟功能或藍牙開關、開機、App 更新時：只把「藍牙記錄」對齊現況，不更改鈴聲。 */
+    fun syncBt(c: Context) = synchronized(LOCK) {
+        AutoSilentPrefs.saveQuiet(c, AutoSilentPrefs.quiet(c).copy(lastBt = BtAudio.connected(c)))
+    }
+
+    private fun scheduleBtRecheck(c: Context) {
+        val am = c.getSystemService(AlarmManager::class.java)
+        try { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 25_000, pending(c, ACTION_BT_RECHECK, REQ_BT_RECHECK)) }
+        catch (_: SecurityException) {}
     }
 
     private fun notify(c: Context, title: String, text: String) {
