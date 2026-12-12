@@ -30,6 +30,7 @@ class MainActivity : Activity() {
         renderFeatures()
         updateCard.onResume()
         try { com.hongpu.autosilent.features.spotify.MediaKey.ensureRunning(this) } catch (_: Exception) {}
+        try { com.hongpu.autosilent.features.nfccard.NfcCard.migrate(this) } catch (_: Exception) {}
         // 桌面跑馬燈：服務被系統收掉時，開 App 就接回來
         try { com.hongpu.autosilent.features.marquee.MarqueeService.ensure(this) } catch (_: Exception) {}
     }
