@@ -30,6 +30,10 @@ class SpotifyActivity : Activity() {
     private lateinit var idField: android.widget.EditText
     private lateinit var idMsg: TextView
     private var askedMic = false
+    private lateinit var scopeNote: TextView
+    private lateinit var aiKeyBox: LinearLayout
+    private lateinit var aiField: android.widget.EditText
+    private lateinit var aiMsg: TextView
     private lateinit var tapSwitch: android.widget.Switch
     private lateinit var permPill: TextView
     private lateinit var overlayPill: TextView
@@ -121,9 +125,44 @@ class SpotifyActivity : Activity() {
             Spotify.unlink(c); Ui.toast(c, "已解除連結"); refresh()
         }
         g4.add(unlinkRow.view)
+        scopeNote = Ui.text(c, "若要搜尋自己的私人歌單，請點「重新連結 Spotify」更新權限。加入待播與公開歌單現在就能用。", 13f, Ui.orange(c))
+            .apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 10), Ui.dp(c, 16), Ui.dp(c, 12)); visibility = View.GONE }
+        g4.card.addView(scopeNote)
+
+        // 收音方式
+        val gs = Ui.group(c, col, "收音", "開啟後可以慢慢說、中間停頓也沒關係，講「OK」才開始執行（「好」不算，「好久不見」不會被切斷）。也可以直接按畫面上的「說完了，立即執行」。最長約 45 秒。")
+        val stopSw = Ui.switch(c) { on -> VoicePrefs.setStopWord(c, on) }
+        Ui.setChecked(stopSw, VoicePrefs.stopWord(c))
+        gs.add(Ui.row(c, R.drawable.ic_mic, Ui.orange(c), "說完 OK 才結束收音", "例：「下一首 晴天 OK」", stopSw).view)
+
+        // AI 語意辨識（選填）
+        val ga = Ui.group(c, col, "AI 語意辨識（選填）",
+            "關閉時用內建快速規則（不需金鑰、最快）。開啟後可以說得更隨意，例如「來點適合下雨騎車聽的歌」。AI 沒回應或出錯時會自動改用內建規則。金鑰只存在這支手機，不會上傳到其他地方。")
+        val prov = VoicePrefs.provider(c)
+        ga.add(Ui.padded(c, Ui.segmented(c, VoicePrefs.Provider.values().map { it to it.label }, prov) { p ->
+            VoicePrefs.setProvider(c, p); refreshAi()
+        }), Ui.dp(c, 16))
+        aiKeyBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        aiField = Ui.field(c, "貼上 API Key").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine()
+        }
+        aiKeyBox.addView(aiField)
+        aiMsg = Ui.text(c, "", 13f, Ui.label2(c)).apply { setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), Ui.dp(c, 8)) }
+        aiKeyBox.addView(aiMsg)
+        aiKeyBox.addView(Ui.actionRow(c, "儲存金鑰", Ui.blue(c), R.drawable.ic_lock) {
+            val p = VoicePrefs.provider(c)
+            VoicePrefs.setApiKey(c, p, aiField.text.toString())
+            aiField.setText("")
+            Ui.toast(c, if (VoicePrefs.apiKey(c, p).isEmpty()) "已清除 ${p.label} 金鑰" else "已儲存 ${p.label} 金鑰（只存在這支手機）")
+            refreshAi()
+        }.view)
+        ga.add(aiKeyBox, Ui.dp(c, 16))
 
         val g5 = Ui.group(c, col, "說法範例", null)
-        listOf("晴天" to "直接說歌名", "周杰倫 晴天" to "歌手＋歌名更準", "播放粉紅法拉利" to "「播放／我要聽／幫我放」會自動忽略", "play Shape of You" to "英文也可以")
+        listOf("晴天" to "直接說歌名，馬上播放", "下一首 晴天" to "加入待播序列，不會馬上切歌",
+            "換成運動歌單" to "先找你自己的歌單，再找公開歌單", "聽周杰倫的歌" to "播放這位歌手",
+            "下一首／上一首／暫停／繼續" to "控制播放", "播放粉紅法拉利" to "「播放／我要聽／幫我放」會自動忽略")
             .forEach { (a, b) -> g5.add(Ui.row(c, null, 0, "「$a」", b).view, Ui.dp(c, 16)) }
         col.addView(Ui.text(c, "需要網路與 Spotify Premium。Spotify 完全沒開時會自動開啟它再播放（鎖定中會改為請你解鎖）。", 13f, Ui.label2(c))
             .apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 20), Ui.dp(c, 16), 0) })
@@ -150,6 +189,18 @@ class SpotifyActivity : Activity() {
         MediaKey.setEnabled(this, on)
         if (on && !MediaKey.canOverlay(this)) Ui.toast(this, "建議開啟「顯示在其他應用程式上層」，點三下才能直接跳出點歌畫面")
         refreshTap()
+    }
+
+    private fun refreshAi() {
+        val c = this
+        val p = VoicePrefs.provider(c)
+        aiKeyBox.visibility = if (p == VoicePrefs.Provider.OFF) View.GONE else View.VISIBLE
+        if (p == VoicePrefs.Provider.OFF) return
+        val has = VoicePrefs.apiKey(c, p).isNotEmpty()
+        aiField.hint = if (has) "已儲存（貼上新的可更換，留空儲存＝清除）" else "貼上 ${p.label} API Key"
+        val model = if (p == VoicePrefs.Provider.GEMINI) AiIntent.GEMINI_MODEL else AiIntent.OPENAI_MODEL
+        aiMsg.text = if (has) "● 已啟用 ${p.label}（$model）" else "尚未設定金鑰，目前仍用內建規則"
+        aiMsg.setTextColor(if (has) Ui.green(c) else Ui.orange(c))
     }
 
     private fun refreshTap() {
@@ -181,7 +232,9 @@ class SpotifyActivity : Activity() {
         val linked = Spotify.isLinked(c)
         Ui.setPill(linkPill, if (linked) "已連結" else "未連結", if (linked) Ui.green(c) else Ui.gray(c))
         unlinkRow.view.visibility = if (linked) View.VISIBLE else View.GONE
-        loginRow.title.text = if (linked) "重新登入 Spotify" else "登入並連結 Spotify"
+        loginRow.title.text = if (linked) "重新連結 Spotify" else "登入並連結 Spotify"
+        scopeNote.visibility = if (linked && !Spotify.hasPlaylistScope(c)) View.VISIBLE else View.GONE
+        refreshAi()
     }
 
     private fun askMic() {

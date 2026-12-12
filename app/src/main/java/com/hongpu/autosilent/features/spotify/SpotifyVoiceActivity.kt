@@ -59,6 +59,17 @@ class SpotifyVoiceActivity : Activity() {
     private lateinit var detail: TextView
     private lateinit var micRing: FrameLayout
     private lateinit var retryBtn: TextView
+    private lateinit var goBtn: TextView
+
+    // 「說完 OK 才結束」：跨多次辨識累積文字
+    private var stopMode = true
+    private val buffer = VoiceBuffer()
+    private var lastPartial = ""
+    private var listenStartedAt = 0L
+    private var lastSpeechAt = 0L
+    private var engineWorks = false
+    private var quickErrors = 0
+    private val limits = ListenLimits()
     private var pulse: ObjectAnimator? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,6 +107,8 @@ class SpotifyVoiceActivity : Activity() {
         detail = tv("", 17f, Color.argb(153, 235, 235, 245))
         root.addView(detail)
         root.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        goBtn = bigButton("說完了，立即執行", Color.rgb(48, 209, 88), Color.BLACK) { executeNow() }.apply { visibility = View.GONE }
+        root.addView(goBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(72)).apply { bottomMargin = dp(12) })
         retryBtn = bigButton("重說一次", Color.rgb(10, 132, 255), Color.WHITE) { restart() }
         root.addView(retryBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(64)))
         root.addView(bigButton("取消", Color.rgb(44, 44, 46), Color.WHITE) { cancelAll() },
@@ -129,7 +142,10 @@ class SpotifyVoiceActivity : Activity() {
     private fun start() {
         done = false
         retryBtn.visibility = View.GONE
+        goBtn.visibility = View.GONE
         heard.text = ""
+        stopMode = VoicePrefs.stopWord(this)
+        buffer.clear(); lastPartial = ""; engineWorks = false
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             if (isLocked()) { fail("尚未允許麥克風", "請解鎖後打開小工具箱 →「耳機語音切歌」允許麥克風"); return }
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7); return
@@ -140,7 +156,7 @@ class SpotifyVoiceActivity : Activity() {
         }
         requestFocus()
         routeMicToBluetooth()
-        setState("請說出歌名…", det = "例如：周杰倫 晴天")
+        setState("請說出歌名…", det = if (stopMode) "說完請講「OK」結束\n例如：下一首 晴天 OK" else "例如：周杰倫 晴天")
         // 等藍牙麥克風接通再提示音、開始聽
         h.postDelayed({ if (!done) { chime(); h.postDelayed({ if (!done) beginListening() }, 220) } }, if (routed) 650 else 150)
     }
@@ -195,11 +211,11 @@ class SpotifyVoiceActivity : Activity() {
         focus = null
     }
 
-    private fun chime() {
+    private fun chime(confirm: Boolean = false) {
         try {
             val stream = if (routed) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
             val tg = ToneGenerator(stream, 55)
-            tg.startTone(ToneGenerator.TONE_PROP_ACK, 160)
+            tg.startTone(if (confirm) ToneGenerator.TONE_PROP_BEEP2 else ToneGenerator.TONE_PROP_ACK, 160)
             h.postDelayed({ tg.release() }, 400)
         } catch (_: Exception) {}
     }
@@ -214,6 +230,7 @@ class SpotifyVoiceActivity : Activity() {
 
     private fun beginListening() {
         failLog.clear()
+        listenStartedAt = System.currentTimeMillis(); lastSpeechAt = listenStartedAt
         attempts = RecognizerPlan.attempts(Recognizers.ranked(this), routed)
         attemptIdx = 0
         runAttempt()
@@ -233,13 +250,22 @@ class SpotifyVoiceActivity : Activity() {
         catch (e: Exception) { onAttemptFailed(a, SpeechRecognizer.ERROR_CLIENT); return }
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { gotReady = true; startPulse(true) }
-            override fun onBeginningOfSpeech() {}
+            override fun onReadyForSpeech(params: Bundle?) { gotReady = true; engineWorks = true; quickErrors = 0; startPulse(true) }
+            override fun onBeginningOfSpeech() { lastSpeechAt = System.currentTimeMillis() }
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { startPulse(false); setState("辨識中…") }
+            override fun onEndOfSpeech() { if (!stopMode) { startPulse(false); setState("辨識中…") } }
             override fun onError(error: Int) {
                 if (done || recognizer !== r) return
+                // 「說完 OK」模式：停頓太久、沒聽到 → 安靜地繼續聽
+                if (stopMode && engineWorks && error in setOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT)) {
+                    buffer.commit(lastPartial)
+                    lastPartial = ""
+                    if (++quickErrors <= 6) { continueListening(); return }
+                    val t = StopWord.strip(buffer.text)
+                    if (t.isNotBlank()) { finishWith(t); return }
+                }
                 startPulse(false)
                 // 還沒開始聽就出錯，或明確的引擎錯誤 → 換下一種試；使用者沒說話等 → 直接回報
                 if (RecognizerPlan.isRetryable(error) || (!gotReady && error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
@@ -247,23 +273,100 @@ class SpotifyVoiceActivity : Activity() {
                 else onListenError(error)
             }
             override fun onPartialResults(partialResults: Bundle?) {
-                partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { heard.text = "「$it」" }
+                if (done || recognizer !== r) return
+                val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                if (!stopMode) { if (p.isNotEmpty()) heard.text = "「$p」"; return }
+                if (p.isNotEmpty() && p != lastPartial) lastSpeechAt = System.currentTimeMillis()
+                lastPartial = p
+                val all = buffer.preview(p)
+                when (val sw = StopWord.check(all)) {
+                    is StopWord.Result.Detected -> { finishWith(sw.text); return }
+                    else -> showAccumulated(StopWord.strip(all))
+                }
             }
             override fun onResults(results: Bundle?) {
                 if (done || recognizer !== r) return
-                startPulse(false)
                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                if (text.isEmpty()) onListenError(SpeechRecognizer.ERROR_NO_MATCH) else onHeard(text)
+                if (!stopMode) {
+                    startPulse(false)
+                    if (text.isEmpty()) onListenError(SpeechRecognizer.ERROR_NO_MATCH) else onHeard(text)
+                    return
+                }
+                lastPartial = ""
+                buffer.commit(text)
+                when (val sw = StopWord.check(buffer.text)) {
+                    is StopWord.Result.Detected -> { finishWith(sw.text); return }
+                    StopWord.Result.OnlyStop -> { buffer.clear(); showAccumulated("") }
+                    StopWord.Result.None -> { if (text.isNotEmpty()) lastSpeechAt = System.currentTimeMillis(); showAccumulated(buffer.text) }
+                }
+                continueListening()
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
+        try { r.startListening(listenIntent(a)) } catch (e: Exception) { onAttemptFailed(a, SpeechRecognizer.ERROR_CLIENT) }
+    }
+
+    private fun listenIntent(a: Attempt): Intent {
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+        if (stopMode) {
+            // 部分引擎會參考：停頓久一點才結束這一段
+            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+        }
         if (a.lang != null) i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, a.lang).putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, a.lang)
-        try { r.startListening(i) } catch (e: Exception) { onAttemptFailed(a, SpeechRecognizer.ERROR_CLIENT) }
+        return i
+    }
+
+    /** 顯示目前累積的話與提示；有內容就顯示「說完了，立即執行」。 */
+    private fun showAccumulated(text: String) {
+        if (done) return
+        if (text.isBlank()) {
+            setState("請說出歌名…", det = "說完請講「OK」結束")
+            heard.text = ""; goBtn.visibility = View.GONE
+        } else {
+            setState("說完請講「OK」結束…", heardText = "「$text」")
+            goBtn.visibility = View.VISIBLE
+        }
+    }
+
+    /** 一段辨識結束但還沒說 OK：安靜地（不再響提示音）重新開始聽，直到安全上限。 */
+    private fun continueListening() {
+        if (done) return
+        val now = System.currentTimeMillis()
+        if (limits.shouldStop(listenStartedAt, lastSpeechAt, now)) {
+            val t = StopWord.strip(buffer.text)
+            if (t.isNotBlank()) finishWith(t) else onListenError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+            return
+        }
+        val a = attempts.getOrNull(attemptIdx) ?: run { onListenError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT); return }
+        h.postDelayed({
+            if (done) return@postDelayed
+            val r = recognizer
+            try { if (r != null) r.startListening(listenIntent(a)) else runAttempt() }
+            catch (_: Exception) { runAttempt() }
+        }, 150)
+    }
+
+    private fun executeNow() {
+        val t = StopWord.strip(buffer.preview(lastPartial))
+        if (t.isNotBlank()) finishWith(t)
+    }
+
+    /** 收音結束：停止辨識 → 確認音 → 執行指令。 */
+    private fun finishWith(text: String) {
+        if (done) return
+        done = true
+        h.removeCallbacksAndMessages(null)
+        try { recognizer?.cancel() } catch (_: Exception) {}
+        startPulse(false)
+        goBtn.visibility = View.GONE
+        chime(confirm = true)
+        setState("收到", heardText = "「$text」")
+        h.postDelayed({ onHeard(text) }, 220)
     }
 
     private fun onAttemptFailed(a: Attempt, error: Int) {
@@ -292,7 +395,8 @@ class SpotifyVoiceActivity : Activity() {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != 9 || done) return
         val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
-        if (resultCode == RESULT_OK && text.isNotEmpty()) onHeard(text)
+        val cleaned = StopWord.strip(text)
+        if (resultCode == RESULT_OK && cleaned.isNotEmpty()) onHeard(cleaned)
         else fail("沒聽清楚，請再說一次", if (failLog.isNotEmpty()) "（引擎：" + failLog.joinToString("、") + "）" else "")
     }
 
@@ -309,31 +413,120 @@ class SpotifyVoiceActivity : Activity() {
     }
 
     private fun onHeard(text: String) {
+        done = true
         releaseAudio() // 先還原音訊，Spotify 播放才會是高音質
         recognizer?.destroy(); recognizer = null
-        setState("搜尋中…", heardText = "「$text」")
+        goBtn.visibility = View.GONE
+        val useAi = VoicePrefs.aiReady(this)
+        setState(if (useAi) "AI 理解中…" else "處理中…", heardText = "「$text」")
         thread {
             try {
-                var picked: Track? = null
-                var firstHit: Track? = null
-                for (q in QueryCleaner.candidates(text)) {
-                    val list = Spotify.search(this, q)
-                    if (list.isEmpty()) continue
-                    if (firstHit == null) firstHit = TrackPicker.best(text, list)
-                    val best = TrackPicker.best(text, list)
-                    if (best != null && TrackPicker.matches(text, best)) { picked = best; break }
+                var note = ""
+                var intent: VoiceIntent? = null
+                if (useAi) {
+                    val (ai, err) = AiIntent.parse(this, text)
+                    intent = ai
+                    if (ai == null && err != null) note = "（$err，改用內建規則）"
                 }
-                val track = picked ?: firstHit
-                if (track == null) { ui { fail("找不到「${QueryCleaner.clean(text)}」") }; return@thread }
-                ui { setState("正在開始播放…", det = "${track.name} - ${track.artists}") }
-                var result = Spotify.play(this, track.uri)
-                if (result == Spotify.Play.NO_DEVICE) result = wakeSpotifyAndPlay(track)
-                if (result == Spotify.Play.OK) ui { playing(track) }
-                else ui { openInSpotify(track) }
+                val cmd = intent ?: LocalIntentParser.parse(text)
+                ui { setState("${cmd.label()}…", heardText = "「$text」", det = note) }
+                execute(cmd, text, note)
             } catch (e: Exception) {
                 ui { fail(e.message ?: "發生錯誤") }
             }
         }
+    }
+
+    /** 在背景執行緒執行指令。 */
+    private fun execute(cmd: VoiceIntent, utterance: String, note: String) {
+        when (cmd) {
+            is VoiceIntent.PlayTrack -> {
+                val track = findTrack(cmd.query) ?: run { ui { fail("找不到「${cmd.query}」", note) }; return }
+                playTrack(track)
+            }
+            is VoiceIntent.QueueTrack -> {
+                val track = findTrack(cmd.query) ?: run { ui { fail("找不到「${cmd.query}」", note) }; return }
+                ui { setState("加入待播中…", det = "${track.name} - ${track.artists}") }
+                when (Spotify.queue(this, track.uri)) {
+                    Spotify.Ctl.OK -> ui { success("已加入待播序列", track.name, track.artists) }
+                    // Spotify 沒在播：沒有序列可排，直接播這首
+                    Spotify.Ctl.NO_DEVICE -> playTrack(track)
+                }
+            }
+            is VoiceIntent.PlayPlaylist -> {
+                val pl = findPlaylist(cmd.query) ?: run { ui { fail(if (cmd.query.isBlank()) "請說出歌單名稱" else "找不到歌單「${cmd.query}」", note) }; return }
+                ui { setState("正在開始播放…", det = "歌單：${pl.name}") }
+                playContext(pl.uri) { ui { success("正在播放歌單", pl.name, pl.owner.ifEmpty { "Spotify 歌單" }) } }
+            }
+            is VoiceIntent.PlayArtist -> {
+                val ar = SpotifyLists.bestArtist(cmd.query, Spotify.searchArtists(this, cmd.query))
+                    ?: run { ui { fail("找不到歌手「${cmd.query}」", note) }; return }
+                ui { setState("正在開始播放…", det = ar.name) }
+                playContext(ar.uri) { ui { success("正在播放", "${ar.name} 的歌", "歌手電台式播放") } }
+            }
+            VoiceIntent.NextTrack -> control(Spotify.next(this), "已切到下一首")
+            VoiceIntent.PreviousTrack -> control(Spotify.previous(this), "已回到上一首")
+            VoiceIntent.Pause -> control(Spotify.pause(this), "已暫停")
+            VoiceIntent.Resume -> control(Spotify.resume(this), "繼續播放")
+        }
+    }
+
+    private fun findTrack(query: String): Track? {
+        var picked: Track? = null
+        var firstHit: Track? = null
+        for (q in QueryCleaner.candidates(query)) {
+            val list = Spotify.search(this, q)
+            if (list.isEmpty()) continue
+            val best = TrackPicker.best(query, list)
+            if (firstHit == null) firstHit = best
+            if (best != null && TrackPicker.matches(query, best)) { picked = best; break }
+        }
+        return picked ?: firstHit
+    }
+
+    /** 先找自己的歌單（名稱包含關鍵字），沒有（或舊連結沒權限）再搜尋公開歌單。 */
+    private fun findPlaylist(query: String): Playlist? {
+        val mine = try { Spotify.myPlaylists(this) } catch (_: Exception) { null }
+        if (mine != null) {
+            if (query.isBlank()) return mine.firstOrNull()
+            SpotifyLists.matchOwn(query, mine)?.let { return it }
+        }
+        if (query.isBlank()) return null
+        return Spotify.searchPlaylists(this, query).firstOrNull()
+    }
+
+    private fun playTrack(track: Track) {
+        ui { setState("正在開始播放…", det = "${track.name} - ${track.artists}") }
+        var result = Spotify.play(this, track.uri)
+        if (result == Spotify.Play.NO_DEVICE) result = wakeSpotifyAndPlay(track)
+        if (result == Spotify.Play.OK) ui { playing(track) }
+        else ui { openInSpotify(track) }
+    }
+
+    private fun playContext(uri: String, ok: () -> Unit) {
+        var result = Spotify.playContext(this, uri)
+        if (result == Spotify.Play.NO_DEVICE) result = wakeSpotifyAndRun("{\"context_uri\":\"$uri\"}")
+        if (result == Spotify.Play.OK) ok()
+        else ui {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                success("已在 Spotify 開啟", "請按播放", "")
+            } catch (_: Exception) { fail("找不到可播放的裝置", "請先打開 Spotify 再試一次") }
+        }
+    }
+
+    private fun control(r: Spotify.Ctl, msg: String) {
+        if (r == Spotify.Ctl.OK) ui { success(msg, "", "") }
+        else ui { fail("Spotify 目前沒有在播放", "請先打開 Spotify 播放音樂") }
+    }
+
+    private fun success(title: String, main: String, sub: String) {
+        done = true
+        startPulse(false)
+        setState(title, Color.rgb(48, 209, 88), det = "")
+        heard.text = main
+        detail.text = sub
+        finishSoon(1500)
     }
 
     /** Spotify 完全沒開：開啟 Spotify，等它出現在裝置清單後再播放。 */
@@ -342,7 +535,19 @@ class SpotifyVoiceActivity : Activity() {
         val launch = packageManager.getLaunchIntentForPackage(Spotify.SPOTIFY_PKG) ?: return Spotify.Play.NO_DEVICE
         ui { setState("正在開啟 Spotify…", det = "${track.name} - ${track.artists}") }
         try { startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { return Spotify.Play.NO_DEVICE }
-        val body = "{\"uris\":[\"${track.uri}\"]}"
+        return waitAndPlay("{\"uris\":[\"${track.uri}\"]}")
+    }
+
+    /** 歌單／歌手版：開啟 Spotify 後等它上線再播放。 */
+    private fun wakeSpotifyAndRun(body: String): Spotify.Play {
+        if (isLocked()) return Spotify.Play.NO_DEVICE
+        val launch = packageManager.getLaunchIntentForPackage(Spotify.SPOTIFY_PKG) ?: return Spotify.Play.NO_DEVICE
+        ui { setState("正在開啟 Spotify…") }
+        try { startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { return Spotify.Play.NO_DEVICE }
+        return waitAndPlay(body)
+    }
+
+    private fun waitAndPlay(body: String): Spotify.Play {
         repeat(8) {
             Thread.sleep(1000)
             try { if (Spotify.playOnAnyDevice(this, body)) return Spotify.Play.OK } catch (_: Exception) {}

@@ -18,7 +18,7 @@ import java.net.URLEncoder
  */
 object Spotify {
     const val REDIRECT_URI = "com.hongpu.autosilent://spotify-callback"
-    const val SCOPES = "user-modify-playback-state user-read-playback-state"
+    const val SCOPES = "user-modify-playback-state user-read-playback-state playlist-read-private playlist-read-collaborative"
     const val SPOTIFY_PKG = "com.spotify.music"
     private const val AUTH = "https://accounts.spotify.com/authorize"
     private const val TOKEN = "https://accounts.spotify.com/api/token"
@@ -31,12 +31,20 @@ object Spotify {
     fun isLinked(c: Context) = !sp(c).getString("refresh", null).isNullOrEmpty()
 
     fun unlink(c: Context) = sp(c).edit().remove("access").remove("refresh").remove("expires_at")
-        .remove("verifier").remove("state").apply()
+        .remove("verifier").remove("state").remove("scope").apply()
+
+    /** 目前授權的權限（v2.9 以前連結的沒有記錄 → 視為沒有私人歌單權限）。 */
+    fun scope(c: Context) = sp(c).getString("scope", "") ?: ""
+    fun hasPlaylistScope(c: Context) = ScopeRules.hasPrivatePlaylists(scope(c))
+    private fun saveScope(c: Context, resp: String) {
+        val sc = try { org.json.JSONObject(resp).optString("scope") } catch (_: Exception) { "" }
+        if (sc.isNotEmpty()) sp(c).edit().putString("scope", sc).apply()
+    }
 
     fun summary(c: Context): String = when {
         !isLinked(c) -> "尚未連結 Spotify"
         !Assistant.isDefault(c) -> "已連結・尚未設為預設語音助理"
-        else -> "已連結・長按左耳機說歌名"
+        else -> "已連結・說歌名、下一首 X、換歌單"
     }
 
     // ---------- OAuth ----------
@@ -71,6 +79,7 @@ object Spotify {
             val (status, resp) = http("POST", TOKEN, null, body, "application/x-www-form-urlencoded")
             if (status !in 200..299) return "換取權杖失敗（$status）：" + SpotifyParse.errorReason(resp).ifEmpty { resp.take(120) }
             save(c, SpotifyParse.token(resp, System.currentTimeMillis()))
+            saveScope(c, resp)
             sp(c).edit().remove("verifier").remove("state").apply()
             null
         } catch (e: Exception) { "連線失敗：${e.message}" }
@@ -93,6 +102,7 @@ object Spotify {
         if (status !in 200..299) throw IOException("更新權杖失敗（$status）")
         val t = SpotifyParse.token(resp, System.currentTimeMillis(), refresh)
         save(c, t)
+        saveScope(c, resp)
         return t.access
     }
 
@@ -132,6 +142,72 @@ object Spotify {
         return s2 in 200..299
     }
 
+    // ---------- 待播序列、歌單、歌手、播放控制 ----------
+
+    enum class Ctl { OK, NO_DEVICE }
+
+    private fun check(status: Int, resp: String, what: String) {
+        if (status == 429) throw IOException("Spotify 請求太頻繁，請稍後再試")
+        if (status == 403) throw IOException("Spotify 拒絕$what（需要 Premium）" + SpotifyParse.errorReason(resp).let { if (it.isEmpty()) "" else "：$it" })
+        if (status !in 200..299) throw IOException("${what}失敗（$status）" + SpotifyParse.errorReason(resp).let { if (it.isEmpty()) "" else "：$it" })
+    }
+
+    /** 加入待播序列（POST /me/player/queue）。沒有使用中裝置回 NO_DEVICE。 */
+    fun queue(c: Context, uri: String): Ctl {
+        val (s, r) = api(c, "POST", "/me/player/queue?uri=" + enc(uri))
+        if (s == 404) return Ctl.NO_DEVICE
+        check(s, r, "加入待播"); return Ctl.OK
+    }
+
+    fun next(c: Context) = control(c, "POST", "/me/player/next", "切到下一首")
+    fun previous(c: Context) = control(c, "POST", "/me/player/previous", "回上一首")
+    fun pause(c: Context) = control(c, "PUT", "/me/player/pause", "暫停")
+
+    /** 繼續播放；沒有使用中裝置時，找手機裝置繼續。 */
+    fun resume(c: Context): Ctl {
+        val (s, r) = api(c, "PUT", "/me/player/play")
+        if (s == 404) {
+            val (ds, dr) = api(c, "GET", "/me/player/devices")
+            val id = if (ds in 200..299) SpotifyParse.pickDevice(dr) else null
+            if (id == null) return Ctl.NO_DEVICE
+            val (s2, r2) = api(c, "PUT", "/me/player/play?device_id=" + enc(id))
+            check(s2, r2, "繼續播放"); return Ctl.OK
+        }
+        check(s, r, "繼續播放"); return Ctl.OK
+    }
+
+    private fun control(c: Context, method: String, path: String, what: String): Ctl {
+        val (s, r) = api(c, method, path)
+        if (s == 404) return Ctl.NO_DEVICE
+        check(s, r, what); return Ctl.OK
+    }
+
+    /** 播放整個歌單／歌手（context_uri）。 */
+    fun playContext(c: Context, contextUri: String): Play {
+        val body = "{\"context_uri\":\"$contextUri\"}"
+        val (s1, r1) = api(c, "PUT", "/me/player/play", body)
+        if (s1 in 200..299) return Play.OK
+        if (s1 != 404) check(s1, r1, "播放")
+        return if (playOnAnyDevice(c, body)) Play.OK else Play.NO_DEVICE
+    }
+
+    /** 自己的歌單（需要 playlist-read-private；舊連結會 403 → 回 null，改用公開搜尋）。 */
+    fun myPlaylists(c: Context): List<Playlist>? {
+        val (s, r) = api(c, "GET", "/me/playlists?limit=50")
+        if (s !in 200..299) return null
+        return SpotifyLists.playlists(r)
+    }
+
+    fun searchPlaylists(c: Context, q: String): List<Playlist> {
+        val (s, r) = api(c, "GET", "/search?q=" + enc(q) + "&type=playlist&market=TW&limit=5")
+        check(s, r, "搜尋歌單"); return SpotifyLists.playlists(r)
+    }
+
+    fun searchArtists(c: Context, q: String): List<Artist> {
+        val (s, r) = api(c, "GET", "/search?q=" + enc(q) + "&type=artist&market=TW&limit=5")
+        check(s, r, "搜尋歌手"); return SpotifyLists.artists(r)
+    }
+
     fun spotifyInstalled(c: Context) = try { c.packageManager.getPackageInfo(SPOTIFY_PKG, 0); true } catch (_: Exception) { false }
 
     // ---------- HTTP ----------
@@ -139,17 +215,20 @@ object Spotify {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     private fun form(vararg kv: Pair<String, String>) = kv.joinToString("&") { enc(it.first) + "=" + enc(it.second) }
 
-    private fun http(method: String, url: String, token: String?, body: String?, type: String): Pair<Int, String> {
+    internal fun http(method: String, url: String, token: String?, body: String?, type: String,
+                      timeoutMs: Int = 0, headers: Map<String, String> = emptyMap()): Pair<Int, String> {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = method
-            conn.connectTimeout = 8000; conn.readTimeout = 10000
+            if (timeoutMs > 0) { conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs }
+            else { conn.connectTimeout = 8000; conn.readTimeout = 10000 }
             if (token != null) conn.setRequestProperty("Authorization", "Bearer $token")
+            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
             if (body != null) {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", type)
                 conn.outputStream.use { it.write(body.toByteArray()) }
-            } else if (method == "PUT") {
+            } else if (method == "PUT" || method == "POST") {
                 conn.doOutput = true; conn.setFixedLengthStreamingMode(0)
             }
             val code = conn.responseCode
