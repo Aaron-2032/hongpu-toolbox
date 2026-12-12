@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 整個跑馬燈是一張由 App 畫好的圖片（RemoteViews 的 TextView 不支援跑馬燈） -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <ImageView
+        android:id="@+id/mq_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="桌面跑馬燈"
+        android:scaleType="fitXY" />
+</FrameLayout>

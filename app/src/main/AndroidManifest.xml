@@ -82,6 +82,22 @@
         <!-- 桌面跑馬燈：設定頁＋小工具（只接受系統的小工具更新廣播） -->
         <activity android:name=".features.marquee.MarqueeActivity"
             android:label="桌面跑馬燈" android:exported="false" />
+        <!-- 每個跑馬燈的設定：放到桌面時由桌面程式開啟，所以要 exported -->
+        <activity android:name=".features.marquee.MarqueeConfigActivity"
+            android:label="跑馬燈設定" android:exported="true"
+            android:windowSoftInputMode="adjustResize" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <!-- 跑馬燈捲動：前景服務（specialUse），螢幕關閉/鎖定時暫停 -->
+        <service android:name=".features.marquee.MarqueeService"
+            android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Animate a scrolling text home-screen widget while the screen is on and unlocked" />
+        </service>
+        <!-- 夜間提醒鬧鐘（只接受自己排的明確 Intent） -->
+        <receiver android:name=".features.marquee.NudgeReceiver" android:exported="false" />
         <receiver android:name=".features.marquee.MarqueeWidgetProvider"
             android:label="桌面跑馬燈" android:exported="true">
             <intent-filter>

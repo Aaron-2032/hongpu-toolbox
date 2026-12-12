@@ -5,7 +5,7 @@ import android.content.Context
 import com.hongpu.autosilent.R
 import com.hongpu.autosilent.features.autosilent.AutoSilent
 import com.hongpu.autosilent.features.autosilent.AutoSilentActivity
-import com.hongpu.autosilent.features.marquee.Marquee
+import com.hongpu.autosilent.features.marquee.MarqueeStore
 import com.hongpu.autosilent.features.marquee.MarqueeActivity
 import com.hongpu.autosilent.features.nfccard.NfcCard
 import com.hongpu.autosilent.features.nfccard.NfcCardActivity
@@ -36,6 +36,6 @@ object Features {
         Feature(R.drawable.ic_nfc, R.color.sys_blue, "碰一下開官網", "NFC 名片，附 QR Code",
             NfcCardActivity::class.java) { NfcCard.summary(it) },
         Feature(R.drawable.ic_text, R.color.sys_orange, "桌面跑馬燈", "桌面上一行會捲動的文字",
-            MarqueeActivity::class.java) { Marquee.summary(it) },
+            MarqueeActivity::class.java) { MarqueeStore.summary(it) },
     )
 }

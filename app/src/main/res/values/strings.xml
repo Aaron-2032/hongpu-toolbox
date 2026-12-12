@@ -3,5 +3,5 @@
     <string name="hce_description">小工具箱：碰一下開官網</string>
     <string name="hce_aid_group">NFC 網址名片</string>
     <string name="shortcut_namecard">名片模式</string>
-    <string name="marquee_widget_desc">桌面跑馬燈：會捲動的一行字</string>
+    <string name="marquee_widget_desc">桌面跑馬燈：會捲動的文字或便條，樣式全可調</string>
 </resources>

@@ -30,10 +30,10 @@ import java.io.File
 class ScreenshotTest {
     private val out = File(System.getenv("SCREENSHOT_DIR") ?: "/tmp/screens").apply { mkdirs() }
 
-    private fun shoot(name: String, cls: Class<out Activity>, prep: (Activity) -> Unit = {}) {
+    private fun shoot(name: String, cls: Class<out Activity>, intent: android.content.Intent? = null, prep: (Activity) -> Unit = {}) {
         val app = RuntimeEnvironment.getApplication()
         Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
-        val a = Robolectric.buildActivity(cls).setup().get()
+        val a = (if (intent != null) Robolectric.buildActivity(cls, intent) else Robolectric.buildActivity(cls)).setup().get()
         ShadowLooper.idleMainLooper()
         prep(a)
         ShadowLooper.idleMainLooper()
@@ -80,5 +80,27 @@ class ScreenshotTest {
             (f.get(a) as View).visibility = View.GONE
         }
         shoot("namecard", NameCardActivity::class.java)
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun marquee() {
+        val app = RuntimeEnvironment.getApplication()
+        val i = android.content.Intent(app, com.hongpu.autosilent.features.marquee.MarqueeConfigActivity::class.java)
+            .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, 7)
+        shoot("marquee_config", com.hongpu.autosilent.features.marquee.MarqueeConfigActivity::class.java, i)
+        // 小工具實際畫面
+        val M = com.hongpu.autosilent.features.marquee.MqConfig()
+        val cases = listOf(
+            "mq_scroll" to M.copy(text = "😀 早安\n記得喝水 💧\n今天也要加油 ✨ 這是一段比較長的跑馬燈文字", bold = true),
+            "mq_fit" to M.copy(text = "🌙 早點睡", align = 0, bgColor = 0xFF1B2430.toInt(), bgAlpha = 230),
+            "mq_static" to M.copy(scroll = false, text = "第一行待辦\n第二行 🍎\n第三行很長很長很長很長很長很長很長很長很長很長", shadow = true, bgAlpha = 0, textColor = 0xFFFFD54F.toInt()),
+        )
+        for ((n, cfg) in cases) {
+            val r = com.hongpu.autosilent.features.marquee.MarqueeRenderer(app, cfg, 945, 184)
+            r.frame(if (r.scrolls) 120f else 0f)
+            val bmp = r.frame(if (r.scrolls) 120f else 0f)
+            val out2 = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+            Canvas(out2).apply { drawColor(0xFF6A7FB0.toInt()); drawBitmap(bmp, 0f, 0f, null) }
+            File(out, "$n.png").outputStream().use { out2.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
     }
 }
