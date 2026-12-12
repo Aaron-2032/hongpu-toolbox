@@ -53,9 +53,44 @@ class VoiceBuffer {
 }
 
 /** 收音安全上限：連續安靜 [maxSilenceMs] 或總長 [maxTotalMs] 就不再自動重聽。 */
-data class ListenLimits(val maxTotalMs: Long = 45_000, val maxSilenceMs: Long = 25_000) {
+data class ListenLimits(val maxTotalMs: Long = 40_000, val maxSilenceMs: Long = 12_000) {
     fun shouldStop(startedAt: Long, lastSpeechAt: Long, now: Long) =
         now - startedAt >= maxTotalMs || now - lastSpeechAt >= maxSilenceMs
+}
+
+/**
+ * 「說完 OK 才結束」的接續規則（每次辨識引擎結束一段時決定下一步）。
+ *
+ * 舊版問題：每段沒聽到（NO_MATCH／SPEECH_TIMEOUT）就立刻重開辨識，而「沒聽到」的計數在
+ * 每次引擎就緒時歸零，等於只靠 25 秒上限才停 → 停頓時每幾秒就「失敗音＋開始音」一輪，
+ * 重開那 0.3～1 秒麥克風是關的，話就被吃掉。
+ *
+ * 新規則：只有「真的有新文字」才算有在說話；連續 [maxEmptyRestarts] 次空白就收尾
+ * （已經有內容 → 直接執行；完全沒內容 → 結束並提示），不會無限重聽。
+ */
+class ContinuationPolicy(
+    private val maxEmptyRestarts: Int = 2,
+    private val limits: ListenLimits = ListenLimits(),
+) {
+    enum class Next { CONTINUE, FINISH, GIVE_UP }
+
+    private var startedAt = 0L
+    private var lastTextAt = 0L
+    var emptyRestarts = 0; private set
+    var restarts = 0; private set
+
+    fun start(now: Long) { startedAt = now; lastTextAt = now; emptyRestarts = 0; restarts = 0 }
+
+    /** 收到新的（非空、跟上次不同的）即時文字。 */
+    fun onText(now: Long) { lastTextAt = now; emptyRestarts = 0 }
+
+    /** 一段結束、還沒說 OK：[gotText] = 這一段有沒有聽到任何字，[hasContent] = 目前累積的內容是否非空。 */
+    fun onSegmentEnd(now: Long, gotText: Boolean, hasContent: Boolean): Next {
+        if (gotText) onText(now) else emptyRestarts++
+        val stop = emptyRestarts > maxEmptyRestarts || limits.shouldStop(startedAt, lastTextAt, now)
+        if (!stop) { restarts++; return Next.CONTINUE }
+        return if (hasContent) Next.FINISH else Next.GIVE_UP
+    }
 }
 
 // ---------------- 指令模型 ----------------
@@ -91,10 +126,11 @@ object LocalIntentParser {
     private val NEXT = setOf("下一首", "下一首歌", "跳過", "跳過這首", "換下一首", "換一首", "切歌", "跳下一首", "播下一首", "放下一首", "next", "skip", "nextsong")
     private val PREV = setOf("上一首", "上一首歌", "回上一首", "播上一首", "放上一首", "換上一首", "previous", "previoussong")
     private val PAUSE = setOf("暫停", "停一下", "暫停一下", "先暫停", "暫停播放", "停止", "停止播放", "停", "pause", "stop")
-    private val RESUME = setOf("繼續", "繼續播", "繼續播放", "繼續放", "恢復播放", "恢復", "播放", "resume", "continue")
+    private val RESUME = setOf("繼續", "繼續播", "繼續播放", "繼續放", "恢復播放", "恢復", "播放",
+        "馬上播放", "立刻播放", "立即播放", "現在播放", "直接播放", "馬上播", "立刻播", "現在播", "直接播", "playnow", "resume", "continue")
 
     private val QUEUE_PREFIX = Regex(
-        "^(?:下一首(?:歌)?\\s*(?:要|請|就)?\\s*(?:(?:播放|播|放|聽)(?=\\s*\\S{2,}))?|排隊(?:播)?|待播|插播|加入(?:待播)?序列|加入佇列|加入待播|放序列|放進序列|加到(?:待播)?序列|加到待播|加到佇列|待會(?:兒)?(?:播|放)|等一下(?:播|放)|等等(?:播|放)|等下(?:播|放)|接著(?:播|放)|然後(?:播|放))\\s*(.+)$"
+        "^(?:下一首(?:歌)?\\s*(?:要|請|就)?\\s*(?:(?:播放|播|放|聽)(?=\\s*\\S{2,}))?|排隊(?:播)?|待播|插播|加入(?:待播)?序列|加入佇列|加入待播|放到序列|放到佇列|放到待播|加入待播清單|放序列|放進序列|放進佇列|加到(?:待播)?序列|加到待播|加到佇列|待會(?:兒)?(?:播|放)|等一下(?:播|放)|等等(?:播|放)|等下(?:播|放)|接著(?:播|放)|然後(?:播|放))\\s*(.+)$"
     )
     private val QUEUE_SUFFIX = Regex("^(?:把)?\\s*(.+?)\\s*(?:加入|加到|放進|放到|排進|放)(?:待播)?(?:序列|佇列|待播清單|待播)$")
 
@@ -108,12 +144,41 @@ object LocalIntentParser {
 
     private fun compact(s: String) = s.replace(" ", "").lowercase()
 
+    // 明確說「馬上／立刻／現在／直接…播」才立即播放；其餘歌曲一律「放到序列」
+    private const val NOW_ADV = "(?:馬上|立刻|立即|現在|直接|趕快)"
+    private val PLAY_NOW_PREFIX = Regex(
+        "^(?:$NOW_ADV\\s*(?:幫我|給我)?\\s*(?:播放|播|放|聽|切到|切換到|換到|換成)(?:一下)?(?:一首)?|改播|改放|切換成|立即播放|play\\s+now|immediately\\s+play|play\\s+immediately|immediately)\\s*(.+)$",
+        RegexOption.IGNORE_CASE)
+    private val PLAY_NOW_SUFFIX = Regex(
+        "^(.+?)\\s*(?:$NOW_ADV\\s*(?:播放|播|放)|now|immediately|right\\s+now)$", RegexOption.IGNORE_CASE)
+    /** 「播 晴天」「放 周杰倫 晴天」（動詞後有空格）→ 拿掉動詞。 */
+    private val PLAIN_VERB = Regex("^(?:播放|播|放|聽|play)\\s+(.+)$", RegexOption.IGNORE_CASE)
+
     fun parse(raw: String): VoiceIntent {
         val s0 = normalize(StopWord.strip(raw))
         val s1 = s0.replace(POLITE, "").trim().ifEmpty { s0 }
         for (s in listOf(s1, s0).distinct()) command(s)?.let { return it }
-        return VoiceIntent.PlayTrack(QueryCleaner.conservative(s0).ifBlank { s0 })
+        // 預設：加入待播序列（Spotify 沒在播時，執行端會改成直接播放）
+        return VoiceIntent.QueueTrack(trackQuery(s0).ifBlank { trackQuery(s1) }.ifBlank { s0 })
     }
+
+    private fun trackQuery(s: String): String {
+        val t = s.replace(TAIL_PARTICLE, "").trim()
+        val v = PLAIN_VERB.find(t)?.groupValues?.get(1) ?: t
+        return QueryCleaner.conservative(v).ifBlank { v.trim() }
+    }
+
+    /** 立即播放的指令：剩下的部分仍可能是歌單／歌手，否則就是歌。 */
+    private fun playNow(rest: String): VoiceIntent? {
+        val r = rest.trim()
+        if (compact(r).length < 2) return null
+        PLAYLIST_B.find(r)?.let { m -> return VoiceIntent.PlayPlaylist(cleanP(m.groupValues[1])) }
+        PLAYLIST_A.find(r)?.let { m -> return VoiceIntent.PlayPlaylist(cleanP(m.groupValues[1])) }
+        ARTIST.find(r)?.let { m -> m.groupValues[1].trim().takeIf { it.isNotEmpty() }?.let { return VoiceIntent.PlayArtist(it) } }
+        ARTIST_BARE.find(r)?.let { m -> m.groupValues[1].trim().takeIf { it.isNotEmpty() }?.let { return VoiceIntent.PlayArtist(it) } }
+        return trackQuery(r).takeIf { it.isNotEmpty() }?.let { VoiceIntent.PlayTrack(it) }
+    }
+    private val ARTIST_BARE = Regex("^(.+?)\\s*的(?:歌曲|歌)$")
 
     private fun command(s: String): VoiceIntent? {
         val bare = compact(s).replace(TAIL_PARTICLE, "")
@@ -124,6 +189,8 @@ object LocalIntentParser {
             in RESUME -> return VoiceIntent.Resume
         }
         val t = s.replace(TAIL_PARTICLE, "").trim()
+        PLAY_NOW_PREFIX.find(t)?.let { m -> playNow(m.groupValues[1])?.let { return it } }
+        PLAY_NOW_SUFFIX.find(t)?.let { m -> playNow(m.groupValues[1])?.let { return it } }
         QUEUE_PREFIX.find(t)?.let { m -> cleanQ(m.groupValues[1])?.let { return VoiceIntent.QueueTrack(it) } }
         QUEUE_SUFFIX.find(t)?.let { m -> cleanQ(m.groupValues[1])?.let { return VoiceIntent.QueueTrack(it) } }
         PLAYLIST_B.find(t)?.let { m -> return VoiceIntent.PlayPlaylist(cleanP(m.groupValues[1])) }
@@ -140,8 +207,10 @@ object LocalIntentParser {
 object AiIntentParse {
     const val SYSTEM = "你是 Spotify 語音指令解析器。使用者用中文或英文說一句話，判斷他要做什麼，只輸出 JSON：" +
         "{\"action\":\"play_track|queue_track|play_playlist|play_artist|next|previous|pause|resume\",\"query\":\"搜尋字\"}。" +
-        "規則：「下一首 X」「待會播 X」「加入序列 X」是 queue_track；只說「下一首」是 next；換歌單／播放清單是 play_playlist；" +
-        "「X 的歌」是 play_artist；直接說歌名是 play_track。query 只放歌名／歌手／歌單關鍵字，不要「播放」等贅字。" +
+        "最重要的規則：單首歌一律預設 queue_track（加入待播序列），包含直接說歌名、「播／放／聽 X」「播一首 X」「下一首 X」「加入序列 X」。" +
+        "只有明確要求立刻播放（「馬上播」「立刻播」「立即播」「現在播」「直接播」「改播」「切換成」「play now」「immediately」等）才用 play_track。" +
+        "只說「下一首」是 next；換歌單／播放清單是 play_playlist；「X 的歌」是 play_artist。" +
+        "query 只放歌名／歌手／歌單關鍵字，不要「播放」「馬上」「下一首」「序列」等贅字。" +
         "模糊需求（例如「來點適合下雨騎車聽的歌」）用 play_playlist，query 給 2～4 個適合搜尋歌單的關鍵字。next/previous/pause/resume 的 query 為空字串。"
 
     /** 從 OpenAI（choices[0].message.content）或 Gemini（candidates[0].content.parts[0].text）回應取出指令；任何問題都回 null。 */

@@ -62,6 +62,53 @@ class StopWordTest {
         assertTrue(l.shouldStop(0, 0, 25_000))
         assertFalse(l.shouldStop(0, 30_000, 44_000))
         assertTrue(l.shouldStop(0, 40_000, 45_000))
+        val d = ListenLimits()
+        assertEquals(40_000, d.maxTotalMs); assertEquals(12_000, d.maxSilenceMs)
+    }
+}
+
+class ContinuationPolicyTest {
+
+
+    @Test fun silenceDoesNotLoopForever() {
+        // 舊版 bug：引擎每次就緒都把計數歸零 → 一直重聽到 25 秒。新版：連續 2 次空白後第 3 次就停
+        val p = ContinuationPolicy(maxEmptyRestarts = 2)
+        p.start(0)
+        assertEquals(ContinuationPolicy.Next.CONTINUE, p.onSegmentEnd(5_000, gotText = false, hasContent = false))
+        assertEquals(ContinuationPolicy.Next.CONTINUE, p.onSegmentEnd(9_000, gotText = false, hasContent = false))
+        assertEquals(ContinuationPolicy.Next.GIVE_UP, p.onSegmentEnd(11_500, gotText = false, hasContent = false))
+        assertEquals(2, p.restarts)
+    }
+
+    @Test fun pauseAfterSongNameExecutesInsteadOfTrapping() {
+        val p = ContinuationPolicy(maxEmptyRestarts = 2)
+        p.start(0)
+        assertEquals(ContinuationPolicy.Next.CONTINUE, p.onSegmentEnd(3_000, gotText = true, hasContent = true))  // 「晴天」（忘了說 OK）
+        assertEquals(ContinuationPolicy.Next.CONTINUE, p.onSegmentEnd(8_000, gotText = false, hasContent = true))
+        assertEquals(ContinuationPolicy.Next.CONTINUE, p.onSegmentEnd(10_000, gotText = false, hasContent = true))
+        assertEquals(ContinuationPolicy.Next.FINISH, p.onSegmentEnd(11_000, gotText = false, hasContent = true))  // 直接執行「晴天」
+    }
+
+    @Test fun speakingResetsEmptyCount() {
+        val p = ContinuationPolicy(maxEmptyRestarts = 2)
+        p.start(0)
+        p.onSegmentEnd(4_000, false, false); p.onSegmentEnd(8_000, false, false)
+        p.onText(9_000) // 又開始說話（即時結果有新字）
+        assertEquals(0, p.emptyRestarts)
+        assertEquals(ContinuationPolicy.Next.CONTINUE, p.onSegmentEnd(10_000, gotText = true, hasContent = true))
+        assertEquals(ContinuationPolicy.Next.CONTINUE, p.onSegmentEnd(14_000, gotText = false, hasContent = true))
+    }
+
+    @Test fun silenceAndTotalCaps() {
+        val p = ContinuationPolicy(maxEmptyRestarts = 99, limits = ListenLimits(40_000, 12_000))
+        p.start(0)
+        assertEquals(ContinuationPolicy.Next.CONTINUE, p.onSegmentEnd(6_000, false, false))
+        assertEquals(ContinuationPolicy.Next.GIVE_UP, p.onSegmentEnd(12_000, false, false)) // 12 秒沒任何字
+        val q = ContinuationPolicy(maxEmptyRestarts = 99, limits = ListenLimits(40_000, 12_000))
+        q.start(0)
+        var t = 0L
+        while (t < 39_000) { t += 3_000; assertEquals(ContinuationPolicy.Next.CONTINUE, q.onSegmentEnd(t, true, true)) }
+        assertEquals(ContinuationPolicy.Next.FINISH, q.onSegmentEnd(40_000, true, true))     // 總長上限
     }
 }
 
@@ -121,14 +168,63 @@ class LocalIntentParserTest {
         assertEquals(PlayArtist("Taylor Swift"), p("換成 Taylor Swift 的歌"))
     }
 
-    @Test fun tracks() {
-        assertEquals(PlayTrack("聽海"), p("聽海"))
-        assertEquals(PlayTrack("放手"), p("放手"))
-        assertEquals(PlayTrack("晴天"), p("晴天"))
-        assertEquals(PlayTrack("周杰倫 晴天"), p("播放周杰倫 晴天"))
-        assertEquals(PlayTrack("好久不見"), p("好久不見"))
-        assertEquals(PlayTrack("粉紅法拉利"), p("幫我放粉紅法拉利"))
-        assertEquals(PlayTrack("下雨天"), p("下雨天"))
+    @Test fun songsDefaultToQueue() {
+        assertEquals(QueueTrack("聽海"), p("聽海"))
+        assertEquals(QueueTrack("放手"), p("放手"))
+        assertEquals(QueueTrack("晴天"), p("晴天"))
+        assertEquals(QueueTrack("周杰倫 晴天"), p("周杰倫 晴天"))
+        assertEquals(QueueTrack("周杰倫 晴天"), p("播放周杰倫 晴天"))
+        assertEquals(QueueTrack("好久不見"), p("好久不見"))
+        assertEquals(QueueTrack("粉紅法拉利"), p("幫我放粉紅法拉利"))
+        assertEquals(QueueTrack("下雨天"), p("下雨天"))
+        assertEquals(QueueTrack("晴天"), p("播 晴天"))
+        assertEquals(QueueTrack("周杰倫 晴天"), p("放 周杰倫 晴天"))
+        assertEquals(QueueTrack("稻香"), p("播一首稻香"))
+        // 單字「聽／放／播」不直接切（「聽見下雨的聲音」「聽海」才不會壞），搜尋時第二候選會拿掉
+        assertTrue(p("聽告五人披星戴月的想你") is QueueTrack)
+        assertEquals(listOf("聽告五人披星戴月的想你", "告五人披星戴月的想你"), QueryCleaner.candidates((p("聽告五人披星戴月的想你") as QueueTrack).query))
+        assertEquals(QueueTrack("聽見下雨的聲音"), p("聽見下雨的聲音"))
+        assertEquals(QueueTrack("晴天"), p("晴天 OK"))
+        // 「放晴天」：預設加入待播（搜尋時會再試拿掉「放」）
+        assertTrue(p("放晴天") is QueueTrack)
+        assertEquals(listOf("放晴天", "晴天"), QueryCleaner.candidates((p("放晴天") as QueueTrack).query))
+    }
+
+    @Test fun explicitPlayNow() {
+        assertEquals(PlayTrack("晴天"), p("馬上播 晴天"))
+        assertEquals(PlayTrack("晴天"), p("馬上播晴天"))
+        assertEquals(PlayTrack("稻香"), p("立刻播放 稻香"))
+        assertEquals(PlayTrack("晴天"), p("現在播 晴天"))
+        assertEquals(PlayTrack("晴天"), p("直接播 晴天"))
+        assertEquals(PlayTrack("周杰倫 晴天"), p("立即播放周杰倫 晴天"))
+        assertEquals(PlayTrack("晴天"), p("馬上放晴天"))
+        assertEquals(PlayTrack("晴天"), p("立刻放 晴天"))
+        assertEquals(PlayTrack("晴天"), p("現在放 晴天"))
+        assertEquals(PlayTrack("晴天"), p("直接放晴天"))
+        assertEquals(PlayTrack("晴天"), p("改播晴天"))
+        assertEquals(PlayTrack("晴天"), p("切換成 晴天"))
+        assertEquals(PlayTrack("晴天"), p("幫我馬上播晴天"))
+        assertEquals(PlayTrack("晴天"), p("馬上播 晴天 OK"))
+        assertEquals(PlayTrack("晴天"), p("晴天 馬上播"))
+        assertEquals(PlayTrack("Shape of You"), p("play now Shape of You"))
+        assertEquals(PlayTrack("Shape of You"), p("Shape of You immediately"))
+        assertEquals(PlayTrack("聽海"), p("馬上播聽海"))
+        // 立即 + 歌單／歌手 → 照樣播歌單／歌手
+        assertEquals(PlayPlaylist("運動"), p("馬上播運動歌單"))
+        assertEquals(PlayPlaylist("運動"), p("改播運動歌單"))
+        assertEquals(PlayArtist("周杰倫"), p("馬上播周杰倫的歌"))
+        // 只說「馬上播放」= 繼續播放
+        assertEquals(Resume, p("馬上播放"))
+        assertEquals(Resume, p("現在播"))
+    }
+
+    @Test fun explicitQueueStripsPrefix() {
+        assertEquals(QueueTrack("晴天"), p("放到序列 晴天"))
+        assertEquals(QueueTrack("晴天"), p("放到佇列晴天"))
+        assertEquals(QueueTrack("晴天"), p("加入佇列 晴天"))
+        assertEquals(QueueTrack("晴天"), p("排隊晴天"))
+        assertEquals(QueueTrack("晴天"), p("把晴天放到序列"))
+        assertEquals(QueueTrack("周杰倫 晴天"), p("下一首 周杰倫 晴天"))
     }
 }
 
@@ -150,6 +246,12 @@ class AiIntentParseTest {
         assertEquals(Pause, AiIntentParse.parseIntentJson("{\"action\":\"PAUSE\",\"query\":\"\"}"))
         assertEquals(Resume, AiIntentParse.parseIntentJson("{\"action\":\"resume\"}"))
         assertEquals(PlayTrack("晴天"), AiIntentParse.parseIntentJson("好的：{\"action\":\"play_track\",\"query\":\"晴天\"}"))
+    }
+
+    @Test fun promptSaysQueueByDefault() {
+        val s = AiIntentParse.SYSTEM
+        assertTrue(s.contains("預設 queue_track"))
+        assertTrue(s.contains("馬上播") && s.contains("立刻播") && s.contains("play now"))
     }
 
     @Test fun malformedReturnsNullSoLocalFallbackRuns() {

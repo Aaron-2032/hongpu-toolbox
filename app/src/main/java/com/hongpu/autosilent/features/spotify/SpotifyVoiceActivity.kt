@@ -44,7 +44,20 @@ import kotlin.concurrent.thread
  *          → 一辨識完就「先」還原音訊路由、放開焦點（Spotify 才會用高音質 A2DP 播放）→ 搜尋並播放。
  */
 class SpotifyVoiceActivity : Activity() {
-    companion object { const val EXTRA_FROM_ASSIST = "from_assist" }
+    companion object {
+        const val EXTRA_FROM_ASSIST = "from_assist"
+        private const val KEY_MUTED = "voice_muted_music"
+
+        /** 上次收音中途被系統收掉、媒體音量還是靜音：還原。 */
+        fun restoreMusicIfLeftMuted(c: android.content.Context) {
+            try {
+                val p = VoicePrefs.p(c)
+                if (!p.getBoolean(KEY_MUTED, false)) return
+                c.getSystemService(AudioManager::class.java)?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+                p.edit().putBoolean(KEY_MUTED, false).apply()
+            } catch (_: Exception) {}
+        }
+    }
 
     private val h = Handler(Looper.getMainLooper())
     private lateinit var am: AudioManager
@@ -65,16 +78,18 @@ class SpotifyVoiceActivity : Activity() {
     private var stopMode = true
     private val buffer = VoiceBuffer()
     private var lastPartial = ""
-    private var listenStartedAt = 0L
-    private var lastSpeechAt = 0L
     private var engineWorks = false
-    private var quickErrors = 0
-    private val limits = ListenLimits()
+    private val policy = ContinuationPolicy()
+    /** 已經響過「開始」提示音（之後的接續重聽都不再響）。 */
+    private var startCuePlayed = false
+    /** 收音期間由我們暫時靜音的媒體音量（壓掉辨識引擎每次重開的系統提示音）。 */
+    private var mutedMusic = false
     private var pulse: ObjectAnimator? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         am = getSystemService(AudioManager::class.java)
+        restoreMusicIfLeftMuted(this)
         // 鎖定畫面上也能用（只會搜尋並播放歌曲，不會打開其他東西）
         if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
         else @Suppress("DEPRECATION") window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
@@ -145,7 +160,7 @@ class SpotifyVoiceActivity : Activity() {
         goBtn.visibility = View.GONE
         heard.text = ""
         stopMode = VoicePrefs.stopWord(this)
-        buffer.clear(); lastPartial = ""; engineWorks = false
+        buffer.clear(); lastPartial = ""; engineWorks = false; startCuePlayed = false
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             if (isLocked()) { fail("尚未允許麥克風", "請解鎖後打開小工具箱 →「耳機語音切歌」允許麥克風"); return }
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7); return
@@ -156,9 +171,14 @@ class SpotifyVoiceActivity : Activity() {
         }
         requestFocus()
         routeMicToBluetooth()
-        setState("請說出歌名…", det = if (stopMode) "說完請講「OK」結束\n例如：下一首 晴天 OK" else "例如：周杰倫 晴天")
-        // 等藍牙麥克風接通再提示音、開始聽
-        h.postDelayed({ if (!done) { chime(); h.postDelayed({ if (!done) beginListening() }, 220) } }, if (routed) 650 else 150)
+        setState("請說出歌名…", det = if (stopMode) "說完請講「OK」結束\n例如：晴天 OK（加入待播）\n馬上播 晴天 OK（立即播放）" else "例如：晴天（加入待播）／馬上播 晴天")
+        // 藍牙耳機：提示音改在「引擎真的開始收音」（onReadyForSpeech）時才響，響了就能說，不會吃字。
+        // 手機麥克風：先響提示音再開始（媒體音量之後會暫時靜音）。
+        h.postDelayed({
+            if (done) return@postDelayed
+            if (routed) beginListening()
+            else { playStartCue(); h.postDelayed({ if (!done) beginListening() }, 300) }
+        }, if (routed) 650 else 150)
     }
 
     /** 畫面已開著又長按一次耳機：重新聽。 */
@@ -202,6 +222,7 @@ class SpotifyVoiceActivity : Activity() {
 
     /** 一定要在 Spotify 開始播放「之前」呼叫：還原成一般音訊路由（A2DP 立體聲）並放開焦點。 */
     private fun releaseAudio() {
+        unmuteMusic()
         try {
             if (Build.VERSION.SDK_INT >= 31) { if (routed) am.clearCommunicationDevice() }
             else if (scoLegacy) { @Suppress("DEPRECATION") run { am.isBluetoothScoOn = false; am.stopBluetoothSco() }; scoLegacy = false }
@@ -211,13 +232,48 @@ class SpotifyVoiceActivity : Activity() {
         focus = null
     }
 
-    private fun chime(confirm: Boolean = false) {
+    private enum class Cue { START, DONE, FAIL }
+
+    /** 我們自己的提示音只有三種：開始（一次）、收到、失敗。接續重聽完全不響。 */
+    private fun chime(cue: Cue) {
         try {
             val stream = if (routed) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
             val tg = ToneGenerator(stream, 55)
-            tg.startTone(if (confirm) ToneGenerator.TONE_PROP_BEEP2 else ToneGenerator.TONE_PROP_ACK, 160)
+            tg.startTone(when (cue) {
+                Cue.START -> ToneGenerator.TONE_PROP_ACK
+                Cue.DONE -> ToneGenerator.TONE_PROP_BEEP2
+                Cue.FAIL -> ToneGenerator.TONE_PROP_NACK
+            }, 160)
             h.postDelayed({ tg.release() }, 400)
         } catch (_: Exception) {}
+    }
+
+    private fun playStartCue() {
+        if (startCuePlayed) return
+        startCuePlayed = true
+        chime(Cue.START)
+    }
+
+    /**
+     * Google 語音辨識每次 startListening／結束都會自己響一聲（走媒體音量）。收音期間 Spotify 本來就暫停，
+     * 所以暫時把媒體音量靜音，只留我們自己的一聲開始＋一聲收到。只動「輸出音量」，不碰麥克風。
+     * 任何結束路徑（收到、失敗、取消、畫面關閉）都會還原；萬一程式被殺，下次開啟時也會還原。
+     */
+    private fun muteMusic() {
+        if (mutedMusic) return
+        try {
+            if (am.isStreamMute(AudioManager.STREAM_MUSIC)) return // 本來就靜音：不碰，也不負責還原
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+            mutedMusic = true
+            VoicePrefs.p(this).edit().putBoolean(KEY_MUTED, true).apply()
+        } catch (_: Exception) { mutedMusic = false }
+    }
+
+    private fun unmuteMusic() {
+        if (!mutedMusic) return
+        mutedMusic = false
+        try { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {}
+        try { VoicePrefs.p(this).edit().putBoolean(KEY_MUTED, false).apply() } catch (_: Exception) {}
     }
 
     // ---------- 語音辨識：多引擎、多語言依序嘗試 ----------
@@ -230,7 +286,7 @@ class SpotifyVoiceActivity : Activity() {
 
     private fun beginListening() {
         failLog.clear()
-        listenStartedAt = System.currentTimeMillis(); lastSpeechAt = listenStartedAt
+        policy.start(System.currentTimeMillis())
         attempts = RecognizerPlan.attempts(Recognizers.ranked(this), routed)
         attemptIdx = 0
         runAttempt()
@@ -246,25 +302,32 @@ class SpotifyVoiceActivity : Activity() {
         }
         recognizer?.destroy(); recognizer = null
         gotReady = false; attemptStart = System.currentTimeMillis()
+        muteMusic()
         val r = try { SpeechRecognizer.createSpeechRecognizer(this, ComponentName(a.engine.pkg, a.engine.cls)) }
         catch (e: Exception) { onAttemptFailed(a, SpeechRecognizer.ERROR_CLIENT); return }
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { gotReady = true; engineWorks = true; quickErrors = 0; startPulse(true) }
-            override fun onBeginningOfSpeech() { lastSpeechAt = System.currentTimeMillis() }
+            override fun onReadyForSpeech(params: Bundle?) {
+                gotReady = true; engineWorks = true; startPulse(true)
+                playStartCue() // 只有第一次會響
+            }
+            // 注意：不拿 onBeginningOfSpeech 當「有在說話」— 風聲、引擎聲也會觸發
+            override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() { if (!stopMode) { startPulse(false); setState("辨識中…") } }
             override fun onError(error: Int) {
                 if (done || recognizer !== r) return
-                // 「說完 OK」模式：停頓太久、沒聽到 → 安靜地繼續聽
+                // 「說完 OK」模式：這一段沒聽到／停頓 → 依規則決定安靜接續、直接執行、或結束（不會無限重聽）
                 if (stopMode && engineWorks && error in setOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT)) {
+                    val got = lastPartial.isNotBlank()
                     buffer.commit(lastPartial)
                     lastPartial = ""
-                    if (++quickErrors <= 6) { continueListening(); return }
-                    val t = StopWord.strip(buffer.text)
-                    if (t.isNotBlank()) { finishWith(t); return }
+                    // BUSY／CLIENT 代表這個辨識器卡住了 → 重建；其餘沿用同一個（藍牙路由保持不動）
+                    val broken = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT
+                    segmentEnded(got, recreate = broken)
+                    return
                 }
                 startPulse(false)
                 // 還沒開始聽就出錯，或明確的引擎錯誤 → 換下一種試；使用者沒說話等 → 直接回報
@@ -276,7 +339,7 @@ class SpotifyVoiceActivity : Activity() {
                 if (done || recognizer !== r) return
                 val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                 if (!stopMode) { if (p.isNotEmpty()) heard.text = "「$p」"; return }
-                if (p.isNotEmpty() && p != lastPartial) lastSpeechAt = System.currentTimeMillis()
+                if (p.isNotEmpty() && p != lastPartial) policy.onText(System.currentTimeMillis())
                 lastPartial = p
                 val all = buffer.preview(p)
                 when (val sw = StopWord.check(all)) {
@@ -292,14 +355,15 @@ class SpotifyVoiceActivity : Activity() {
                     if (text.isEmpty()) onListenError(SpeechRecognizer.ERROR_NO_MATCH) else onHeard(text)
                     return
                 }
+                val got = text.isNotEmpty() || lastPartial.isNotBlank()
                 lastPartial = ""
                 buffer.commit(text)
                 when (val sw = StopWord.check(buffer.text)) {
                     is StopWord.Result.Detected -> { finishWith(sw.text); return }
                     StopWord.Result.OnlyStop -> { buffer.clear(); showAccumulated("") }
-                    StopWord.Result.None -> { if (text.isNotEmpty()) lastSpeechAt = System.currentTimeMillis(); showAccumulated(buffer.text) }
+                    StopWord.Result.None -> showAccumulated(buffer.text)
                 }
-                continueListening()
+                segmentEnded(got, recreate = false)
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
@@ -313,9 +377,13 @@ class SpotifyVoiceActivity : Activity() {
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
         if (stopMode) {
-            // 部分引擎會參考：停頓久一點才結束這一段
-            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
-            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+            // 讓「一段」盡量撐久：想歌名、停頓都不要馬上結束（引擎有支援就會照做；說 OK 時我們會自己結束）
+            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 8000L)
+            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
+            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 12000L)
+        } else {
+            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
         }
         if (a.lang != null) i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, a.lang).putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, a.lang)
         return i
@@ -333,22 +401,28 @@ class SpotifyVoiceActivity : Activity() {
         }
     }
 
-    /** 一段辨識結束但還沒說 OK：安靜地（不再響提示音）重新開始聽，直到安全上限。 */
-    private fun continueListening() {
+    /** 一段辨識結束但還沒說 OK：依 [ContinuationPolicy] 決定。 */
+    private fun segmentEnded(gotText: Boolean, recreate: Boolean) {
         if (done) return
-        val now = System.currentTimeMillis()
-        if (limits.shouldStop(listenStartedAt, lastSpeechAt, now)) {
-            val t = StopWord.strip(buffer.text)
-            if (t.isNotBlank()) finishWith(t) else onListenError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
-            return
+        val content = StopWord.strip(buffer.text)
+        when (policy.onSegmentEnd(System.currentTimeMillis(), gotText, content.isNotBlank())) {
+            ContinuationPolicy.Next.CONTINUE -> continueListening(recreate)
+            ContinuationPolicy.Next.FINISH -> finishWith(content)          // 有內容但沒說 OK、又停了一陣子 → 直接執行
+            ContinuationPolicy.Next.GIVE_UP -> onListenError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
         }
+    }
+
+    /** 安靜地（不響我們的提示音、媒體音量維持靜音）立刻接續聽；沿用同一個辨識器與藍牙路由。 */
+    private fun continueListening(recreate: Boolean) {
+        if (done) return
         val a = attempts.getOrNull(attemptIdx) ?: run { onListenError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT); return }
+        muteMusic()
         h.postDelayed({
             if (done) return@postDelayed
             val r = recognizer
-            try { if (r != null) r.startListening(listenIntent(a)) else runAttempt() }
-            catch (_: Exception) { runAttempt() }
-        }, 150)
+            if (recreate || r == null) { runAttempt(); return@postDelayed }
+            try { r.startListening(listenIntent(a)) } catch (_: Exception) { runAttempt() }
+        }, if (recreate) 250 else 60)
     }
 
     private fun executeNow() {
@@ -364,7 +438,8 @@ class SpotifyVoiceActivity : Activity() {
         try { recognizer?.cancel() } catch (_: Exception) {}
         startPulse(false)
         goBtn.visibility = View.GONE
-        chime(confirm = true)
+        unmuteMusic()
+        chime(Cue.DONE)
         setState("收到", heardText = "「$text」")
         h.postDelayed({ onHeard(text) }, 220)
     }
@@ -449,8 +524,11 @@ class SpotifyVoiceActivity : Activity() {
                 ui { setState("加入待播中…", det = "${track.name} - ${track.artists}") }
                 when (Spotify.queue(this, track.uri)) {
                     Spotify.Ctl.OK -> ui { success("已加入待播序列", track.name, track.artists) }
-                    // Spotify 沒在播：沒有序列可排，直接播這首
-                    Spotify.Ctl.NO_DEVICE -> playTrack(track)
+                    // Spotify 沒在播（沒有使用中裝置）：沒有序列可排，改成直接播這首（必要時自動開啟 Spotify）
+                    Spotify.Ctl.NO_DEVICE -> {
+                        ui { setState("Spotify 沒在播放，改為直接播放…", det = "${track.name} - ${track.artists}") }
+                        playTrack(track)
+                    }
                 }
             }
             is VoiceIntent.PlayPlaylist -> {
@@ -572,7 +650,10 @@ class SpotifyVoiceActivity : Activity() {
     }
 
     private fun fail(msg: String, det: String = "") {
+        val cue = startCuePlayed && !isFinishing
+        startCuePlayed = false
         releaseAudio()
+        if (cue) chime(Cue.FAIL) // 有開始收音過才響一聲失敗音
         startPulse(false)
         setState(msg, Color.rgb(255, 69, 58), det = det)
         retryBtn.visibility = View.VISIBLE
@@ -593,8 +674,15 @@ class SpotifyVoiceActivity : Activity() {
     private fun finishSoon(ms: Long) { h.postDelayed({ if (!isFinishing) finish() }, ms) }
     private fun ui(f: () -> Unit) = runOnUiThread { if (!isDestroyed) f() }
 
+    override fun onStop() {
+        super.onStop()
+        // 畫面被蓋掉／關掉：不要讓媒體音量一直靜音
+        if (!isChangingConfigurations) unmuteMusic()
+    }
+
     override fun onDestroy() {
         h.removeCallbacksAndMessages(null)
+        unmuteMusic()
         pulse?.cancel()
         recognizer?.destroy(); recognizer = null
         releaseAudio()

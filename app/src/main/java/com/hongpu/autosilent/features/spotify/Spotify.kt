@@ -154,7 +154,8 @@ object Spotify {
 
     /** 加入待播序列（POST /me/player/queue）。沒有使用中裝置回 NO_DEVICE。 */
     fun queue(c: Context, uri: String): Ctl {
-        val (s, r) = api(c, "POST", "/me/player/queue?uri=" + enc(uri))
+        var (s, r) = api(c, "POST", "/me/player/queue?uri=" + enc(uri))
+        if (s >= 500) { Thread.sleep(400); api(c, "POST", "/me/player/queue?uri=" + enc(uri)).let { s = it.first; r = it.second } } // 暫時性錯誤重試一次
         if (s == 404) return Ctl.NO_DEVICE
         check(s, r, "加入待播"); return Ctl.OK
     }

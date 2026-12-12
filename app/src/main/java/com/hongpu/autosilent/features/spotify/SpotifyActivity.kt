@@ -133,7 +133,7 @@ class SpotifyActivity : Activity() {
         val gs = Ui.group(c, col, "收音", "開啟後可以慢慢說、中間停頓也沒關係，講「OK」才開始執行（「好」不算，「好久不見」不會被切斷）。也可以直接按畫面上的「說完了，立即執行」。最長約 45 秒。")
         val stopSw = Ui.switch(c) { on -> VoicePrefs.setStopWord(c, on) }
         Ui.setChecked(stopSw, VoicePrefs.stopWord(c))
-        gs.add(Ui.row(c, R.drawable.ic_mic, Ui.orange(c), "說完 OK 才結束收音", "例：「下一首 晴天 OK」", stopSw).view)
+        gs.add(Ui.row(c, R.drawable.ic_mic, Ui.orange(c), "說完 OK 才結束收音", "例：「晴天 OK」；停頓太久會自動結束", stopSw).view)
 
         // AI 語意辨識（選填）
         val ga = Ui.group(c, col, "AI 語意辨識（選填）",
@@ -160,11 +160,12 @@ class SpotifyActivity : Activity() {
         ga.add(aiKeyBox, Ui.dp(c, 16))
 
         val g5 = Ui.group(c, col, "說法範例", null)
-        listOf("晴天" to "直接說歌名，馬上播放", "下一首 晴天" to "加入待播序列，不會馬上切歌",
+        listOf("晴天" to "直接說歌名：加入待播序列（預設，不會馬上切歌）",
+            "馬上播 晴天" to "「馬上／立刻／現在／直接 播」才會立即切歌",
             "換成運動歌單" to "先找你自己的歌單，再找公開歌單", "聽周杰倫的歌" to "播放這位歌手",
-            "下一首／上一首／暫停／繼續" to "控制播放", "播放粉紅法拉利" to "「播放／我要聽／幫我放」會自動忽略")
+            "下一首／上一首／暫停／繼續" to "控制播放", "播放粉紅法拉利" to "「播放／我要聽／幫我放」會自動忽略，一樣加入待播")
             .forEach { (a, b) -> g5.add(Ui.row(c, null, 0, "「$a」", b).view, Ui.dp(c, 16)) }
-        col.addView(Ui.text(c, "需要網路與 Spotify Premium。Spotify 完全沒開時會自動開啟它再播放（鎖定中會改為請你解鎖）。", 13f, Ui.label2(c))
+        col.addView(Ui.text(c, "需要網路與 Spotify Premium。Spotify 沒在播放時，加入待播會改為直接播放；完全沒開時會自動開啟它再播放（鎖定中會改為請你解鎖）。", 13f, Ui.label2(c))
             .apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 20), Ui.dp(c, 16), 0) })
     }
 

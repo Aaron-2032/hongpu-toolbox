@@ -31,7 +31,7 @@ object ClientIdRule {
 object QueryCleaner {
     private val PREFIXES = listOf(
         "可以幫我播放", "可以幫我放", "請幫我播放", "請幫我放", "幫我播放一下", "幫我播放", "幫我放一下", "幫我放", "幫我播",
-        "我想要聽", "我要聽", "我想聽", "想要聽", "想聽", "請播放", "播放一下", "播放", "放一下", "聽一下", "來一首", "來點",
+        "我想要聽", "我要聽", "我想聽", "想要聽", "想聽", "請播放", "播放一首", "播放一下", "播放", "放一下", "聽一下", "來一首", "播一首", "放一首", "聽一首", "來點",
         "用spotify播放", "在spotify播放", "用spotify放", "用spotify", "在spotify", "spotify",
         "hey google", "ok google", "please play", "can you play", "could you play", "play me", "play the song", "play",
         "i want to listen to", "i wanna listen to", "listen to", "put on",

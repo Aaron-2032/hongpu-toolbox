@@ -8,6 +8,7 @@ object VoicePrefs {
     enum class Provider(val key: String, val label: String) { OFF("off", "關閉"), GEMINI("gemini", "Gemini"), OPENAI("openai", "OpenAI") }
 
     private fun sp(c: Context) = c.getSharedPreferences("voice", Context.MODE_PRIVATE)
+    fun p(c: Context) = sp(c)
 
     /** 說完 OK 才結束收音（預設開）。 */
     fun stopWord(c: Context) = sp(c).getBoolean("stop_word", true)
