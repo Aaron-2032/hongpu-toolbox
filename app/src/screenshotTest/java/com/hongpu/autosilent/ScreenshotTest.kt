@@ -62,6 +62,13 @@ class ScreenshotTest {
 
     @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun light() {
         RuntimeEnvironment.getApplication().getSharedPreferences("auto_silent", 0).edit().putBoolean("enabled", true).commit()
+        com.hongpu.autosilent.features.spotify.LibraryStore.save(RuntimeEnvironment.getApplication(), com.hongpu.autosilent.features.spotify.LibraryCache(
+            userId = "me", lastSyncedAt = System.currentTimeMillis() - 20_000,
+            playlists = listOf(
+                com.hongpu.autosilent.features.spotify.LibPlaylist("p1", "spotify:playlist:p1", "Your Top Songs 2026", 100, "Spotify", "spotify", true, listOf("2026", "年度")),
+                com.hongpu.autosilent.features.spotify.LibPlaylist("p2", "spotify:playlist:p2", "開車必聽", 40, "宏浦", "me", true)),
+            tracks = listOf(com.hongpu.autosilent.features.spotify.LibTrack("spotify:track:t1", "晴天", "周杰倫", "已按讚的歌曲")),
+            likedAliases = listOf("最愛")))
         all("_light")
     }
 

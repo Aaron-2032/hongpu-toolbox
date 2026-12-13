@@ -40,6 +40,15 @@ class SpotifyActivity : Activity() {
     private lateinit var svcPill: TextView
     private lateinit var svcRow: Ui.Row
     private lateinit var lastRow: Ui.Row
+    // 個人歌庫
+    private lateinit var likedSw: android.widget.Switch
+    private lateinit var onlyMineSw: android.widget.Switch
+    private lateinit var likedAliasRow: Ui.Row
+    private lateinit var syncRow: Ui.Row
+    private lateinit var plHeader: TextView
+    private lateinit var plBox: LinearLayout
+    private var syncMsg: String? = null
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     private val mkListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> runOnUiThread { refreshTap() } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,9 +134,14 @@ class SpotifyActivity : Activity() {
             Spotify.unlink(c); Ui.toast(c, "已解除連結"); refresh()
         }
         g4.add(unlinkRow.view)
-        scopeNote = Ui.text(c, "若要搜尋自己的私人歌單，請點「重新連結 Spotify」更新權限。加入待播與公開歌單現在就能用。", 13f, Ui.orange(c))
-            .apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 10), Ui.dp(c, 16), Ui.dp(c, 12)); visibility = View.GONE }
+        scopeNote = Ui.text(c, "請點一次「重新連結 Spotify」以授權讀取已按讚歌曲與個人清單", 14f, Ui.orange(c), bold = true)
+            .apply {
+                setPadding(Ui.dp(c, 16), Ui.dp(c, 12), Ui.dp(c, 16), Ui.dp(c, 12)); visibility = View.GONE
+                background = Ui.pressable(c, null); setOnClickListener { login() }
+            }
         g4.card.addView(scopeNote)
+
+        buildLibrarySection(col)
 
         // 收音方式
         val gs = Ui.group(c, col, "收音", "開啟後可以慢慢說、中間停頓也沒關係，講「OK」才開始執行（「好」不算，「好久不見」不會被切斷）。也可以直接按畫面上的「說完了，立即執行」。最長約 45 秒。")
@@ -162,7 +176,8 @@ class SpotifyActivity : Activity() {
         val g5 = Ui.group(c, col, "說法範例", null)
         listOf("晴天" to "直接說歌名：加入待播序列（預設，不會馬上切歌）",
             "馬上播 晴天" to "「馬上／立刻／現在／直接 播」才會立即切歌",
-            "換成運動歌單" to "先找你自己的歌單，再找公開歌單", "聽周杰倫的歌" to "播放這位歌手",
+            "換成運動歌單" to "先找你自己的歌單（可關掉「只播我的清單」改搜公開歌單）", "播放 2026" to "自訂語音關鍵字：直接播放對應的清單",
+            "聽周杰倫的歌" to "播放這位歌手",
             "下一首／上一首／暫停／繼續" to "控制播放", "播放粉紅法拉利" to "「播放／我要聽／幫我放」會自動忽略，一樣加入待播")
             .forEach { (a, b) -> g5.add(Ui.row(c, null, 0, "「$a」", b).view, Ui.dp(c, 16)) }
         col.addView(Ui.text(c, "需要網路與 Spotify Premium。Spotify 沒在播放時，加入待播會改為直接播放；完全沒開時會自動開啟它再播放（鎖定中會改為請你解鎖）。", 13f, Ui.label2(c))
@@ -234,9 +249,123 @@ class SpotifyActivity : Activity() {
         Ui.setPill(linkPill, if (linked) "已連結" else "未連結", if (linked) Ui.green(c) else Ui.gray(c))
         unlinkRow.view.visibility = if (linked) View.VISIBLE else View.GONE
         loginRow.title.text = if (linked) "重新連結 Spotify" else "登入並連結 Spotify"
-        scopeNote.visibility = if (linked && !Spotify.hasPlaylistScope(c)) View.VISIBLE else View.GONE
+        scopeNote.visibility = if (Spotify.needsRelink(c)) View.VISIBLE else View.GONE
         refreshAi()
+        refreshLibrary()
+        maybeAutoSync()
     }
+
+    // ---------- 個人歌庫與清單優先搜尋 ----------
+
+    private fun buildLibrarySection(col: LinearLayout) {
+        val c = this
+        val g = Ui.group(c, col, "個人歌庫與清單優先搜尋",
+            "說歌名時先在「已按讚的歌曲」與勾選的清單裡找（同音錯字、英文拼法也找得到），找不到才搜尋整個 Spotify。資料只存在這支手機。")
+        likedSw = Ui.switch(c) { on -> LibraryStore.update(c) { it.copy(includeLikedSongs = on) } }
+        g.add(Ui.row(c, R.drawable.ic_music, Ui.pink(c), "優先搜尋「已按讚的歌曲」", null, likedSw).view)
+        likedAliasRow = Ui.row(c, R.drawable.ic_mic, Ui.orange(c), "「已按讚的歌曲」語音關鍵字", "未設定（點一下設定）", chevron = true) {
+            val cur = LibraryStore.load(c)
+            editAliases("「已按讚的歌曲」", cur.likedAliases) { list -> LibraryStore.update(c) { it.copy(likedAliases = list) }; refreshLibrary() }
+        }
+        g.add(likedAliasRow.view)
+        onlyMineSw = Ui.switch(c) { on -> LibraryStore.update(c) { it.copy(onlyMyPlaylists = on) } }
+        g.add(Ui.row(c, R.drawable.ic_lock, Ui.indigo(c), "播放清單只播我的清單", "不搜別人建立的公開清單", onlyMineSw).view)
+        syncRow = Ui.row(c, R.drawable.ic_refresh, Ui.blue(c), "同步我的歌庫與清單", "尚未同步") { startSync(manual = true) }
+        g.add(syncRow.view)
+
+        plHeader = Ui.text(c, "", 13f, Ui.label2(c)).apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 26), Ui.dp(c, 16), Ui.dp(c, 7)) }
+        col.addView(plHeader)
+        plBox = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.rounded(Ui.c(c, R.color.surface), Ui.dpf(c, 14f)); clipToOutline = true
+        }
+        col.addView(plBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        col.addView(Ui.text(c, "開關＝納入優先搜歌（下次同步後生效）。點清單名稱可設定語音關鍵字，用逗號分隔，例如「2026, 年度」，之後說「播放 2026」就會直接播這個清單。", 13f, Ui.label2(c))
+            .apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 7), Ui.dp(c, 16), 0) })
+    }
+
+    private fun refreshLibrary() {
+        val c = this
+        val lib = LibraryStore.load(c)
+        Ui.setChecked(likedSw, lib.includeLikedSongs)
+        Ui.setChecked(onlyMineSw, lib.onlyMyPlaylists)
+        Ui.setSubtitle(likedAliasRow, if (lib.likedAliases.isEmpty()) "未設定（點一下設定）" else "關鍵字：" + Aliases.format(lib.likedAliases))
+        val linked = Spotify.isLinked(c)
+        syncRow.view.isEnabled = linked
+        val sub = when {
+            !linked -> "請先連結 Spotify"
+            LibrarySync.isRunning() -> syncMsg ?: "同步中…"
+            syncMsg != null -> syncMsg
+            else -> lib.summary(System.currentTimeMillis()) + if (lib.likedCount > lib.tracks.count { it.sourceName == PersonalLibraryMatcher.LIKED_SOURCE } && lib.likedCount > LibrarySync.MAX_LIKED) "（已按讚取前 ${LibrarySync.MAX_LIKED} 首）" else ""
+        }
+        Ui.setSubtitle(syncRow, sub)
+        plHeader.text = if (lib.playlists.isEmpty()) "我的播放清單（同步後顯示）" else "我的播放清單（${lib.playlists.size}）"
+        plBox.removeAllViews()
+        plBox.visibility = if (lib.playlists.isEmpty()) View.GONE else View.VISIBLE
+        lib.playlists.forEachIndexed { i, p ->
+            if (i > 0) plBox.addView(View(c).apply { setBackgroundColor(Ui.c(c, R.color.separator)) },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxOf(1, Ui.dp(c, 1) / 2)).apply { marginStart = Ui.dp(c, 16) })
+            val sw = Ui.switch(c) { on ->
+                LibraryStore.update(c) { cur -> cur.copy(playlists = cur.playlists.map { if (it.id == p.id) it.copy(prioritySearch = on) else it }) }
+                Ui.toast(c, if (on) "「${p.name}」已納入優先搜歌，下次同步後生效" else "「${p.name}」已移出優先搜歌，下次同步後生效")
+            }
+            Ui.setChecked(sw, p.prioritySearch)
+            val mine = lib.userId.isNotEmpty() && p.ownerId == lib.userId
+            val meta = "${p.trackCount} 首" + (if (!mine && p.ownerName.isNotEmpty()) " · ${p.ownerName}" else "") +
+                (if (p.aliases.isEmpty()) " · 點一下設定關鍵字" else " · 關鍵字：" + Aliases.format(p.aliases))
+            val row = Ui.row(c, null, 0, p.name, meta, sw) {
+                editAliases("「${p.name}」", p.aliases) { list ->
+                    LibraryStore.update(c) { cur -> cur.copy(playlists = cur.playlists.map { if (it.id == p.id) it.copy(aliases = list) else it }) }
+                    refreshLibrary()
+                }
+            }
+            row.subtitle.setTextColor(if (p.aliases.isEmpty()) Ui.label2(c) else Ui.blue(c))
+            plBox.addView(row.view)
+        }
+    }
+
+    private fun editAliases(title: String, current: List<String>, save: (List<String>) -> Unit) {
+        val c = this
+        val field = Ui.field(c, "例如：2026, 年度").apply { setSingleLine(); setText(Aliases.format(current)); setSelection(text.length) }
+        val box = android.widget.FrameLayout(c).apply { setPadding(Ui.dp(c, 20), Ui.dp(c, 8), Ui.dp(c, 20), 0); addView(field) }
+        android.app.AlertDialog.Builder(c)
+            .setTitle("$title 的語音關鍵字")
+            .setMessage("用逗號分隔多個關鍵字。說「播放 關鍵字」或只說關鍵字，就會直接播放。")
+            .setView(box)
+            .setPositiveButton("儲存") { _, _ -> save(Aliases.parse(field.text.toString())) }
+            .setNeutralButton("清除") { _, _ -> save(emptyList()) }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun maybeAutoSync() {
+        if (!Spotify.isLinked(this) || Spotify.needsRelink(this) || LibrarySync.isRunning()) return
+        val lib = LibraryStore.load(this)
+        if (lib.isEmpty || lib.isStale(System.currentTimeMillis())) startSync(manual = false)
+    }
+
+    /** 背景同步（不會擋住語音點歌；點歌時讀的是上一次的快取）。 */
+    private fun startSync(manual: Boolean) {
+        val c = applicationContext
+        if (!Spotify.isLinked(c)) { Ui.toast(this, "請先連結 Spotify"); return }
+        if (LibrarySync.isRunning()) { if (manual) Ui.toast(this, "正在同步中…"); return }
+        syncMsg = "同步中…"; refreshLibrary()
+        Thread {
+            val err = LibrarySync.sync(c) { msg -> ui.post { syncMsg = msg; if (!isDestroyed) Ui.setSubtitle(syncRow, msg) } }
+            ui.post {
+                if (isDestroyed) return@post
+                syncMsg = null
+                if (err != null) {
+                    Ui.setSubtitle(syncRow, err, Ui.red(this))
+                    if (manual) Ui.toast(this, err)
+                    scopeNote.visibility = if (Spotify.needsRelink(this)) View.VISIBLE else View.GONE
+                    refreshLibraryKeepError(err)
+                } else refreshLibrary()
+            }
+        }.start()
+    }
+
+    private fun refreshLibraryKeepError(err: String) { refreshLibrary(); Ui.setSubtitle(syncRow, err, Ui.red(this)) }
 
     private fun askMic() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return

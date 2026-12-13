@@ -35,9 +35,10 @@ object StopWord {
     }
 }
 
-/** 多段辨識結果累積：每一次 SpeechRecognizer 結束（說話停頓）就收一段，繼續聽。 */
+/** 多段辨識結果累積：每一次 SpeechRecognizer 結束（說話停頓）就收一段，繼續聽。每段可帶 N-best 候選。 */
 class VoiceBuffer {
     private val segments = ArrayList<String>()
+    private val alts = ArrayList<List<String>>()
     val text: String get() = segments.joinToString(" ")
     val isEmpty: Boolean get() = segments.isEmpty()
 
@@ -45,11 +46,36 @@ class VoiceBuffer {
     fun preview(partial: String?): String =
         (segments + listOfNotNull(partial?.trim()?.takeIf { it.isNotEmpty() })).joinToString(" ")
 
-    fun commit(segment: String?) { segment?.trim()?.takeIf { it.isNotEmpty() }?.let { segments += it } }
+    /** 收一段；[alternatives] 是辨識引擎給的其他候選（第 1 個＝[segment]）。 */
+    fun commit(segment: String?, alternatives: List<String> = emptyList()) {
+        val s = segment?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        segments += s
+        alts += (listOf(s) + alternatives.map { it.trim() }).filter { it.isNotEmpty() }.distinct()
+    }
 
     /** 拿掉最後一段（例如那段只是單獨一個「OK」）。 */
-    fun dropLast() { if (segments.isNotEmpty()) segments.removeAt(segments.size - 1) }
-    fun clear() = segments.clear()
+    fun dropLast() { if (segments.isNotEmpty()) { segments.removeAt(segments.size - 1); alts.removeAt(alts.size - 1) } }
+    fun clear() { segments.clear(); alts.clear() }
+
+    /**
+     * N-best 整句候選：第一個是主要結果，接著每次只把「一段」換成它的其他候選。
+     * 每個候選都拿掉結尾的 OK，空的與重複的不要，最多 [max] 個。
+     */
+    fun candidates(partial: String? = null, max: Int = 5): List<String> {
+        val segs = segments + listOfNotNull(partial?.trim()?.takeIf { it.isNotEmpty() })
+        val segAlts = alts + listOfNotNull(partial?.trim()?.takeIf { it.isNotEmpty() }?.let { listOf(it) })
+        val out = LinkedHashSet<String>()
+        fun add(list: List<String>) { StopWord.strip(list.joinToString(" ")).takeIf { it.isNotBlank() }?.let { out += it } }
+        add(segs)
+        // 先換最後一段（通常是歌名那段）的候選
+        for (i in segAlts.indices.reversed()) {
+            for (alt in segAlts[i].drop(1)) {
+                if (out.size >= max) return out.toList()
+                add(segs.toMutableList().also { it[i] = alt })
+            }
+        }
+        return out.take(max)
+    }
 }
 
 /** 收音安全上限：連續安靜 [maxSilenceMs] 或總長 [maxTotalMs] 就不再自動重聽。 */
@@ -100,6 +126,8 @@ sealed class VoiceIntent {
     data class QueueTrack(val query: String) : VoiceIntent()
     data class PlayPlaylist(val query: String) : VoiceIntent()
     data class PlayArtist(val query: String) : VoiceIntent()
+    /** 直接播放某個清單／已按讚的歌曲（自訂語音關鍵字命中）。 */
+    data class PlayContextUri(val uri: String, val name: String) : VoiceIntent()
     object NextTrack : VoiceIntent() { override fun toString() = "NextTrack" }
     object PreviousTrack : VoiceIntent() { override fun toString() = "PreviousTrack" }
     object Pause : VoiceIntent() { override fun toString() = "Pause" }
@@ -110,6 +138,7 @@ sealed class VoiceIntent {
         is QueueTrack -> "加入待播「$query」"
         is PlayPlaylist -> if (query.isBlank()) "播放歌單" else "播放歌單「$query」"
         is PlayArtist -> "播放「$query」的歌"
+        is PlayContextUri -> "播放清單「$name」"
         NextTrack -> "下一首"
         PreviousTrack -> "上一首"
         Pause -> "暫停"
@@ -211,6 +240,7 @@ object AiIntentParse {
         "只有明確要求立刻播放（「馬上播」「立刻播」「立即播」「現在播」「直接播」「改播」「切換成」「play now」「immediately」等）才用 play_track。" +
         "只說「下一首」是 next；換歌單／播放清單是 play_playlist；「X 的歌」是 play_artist。" +
         "query 只放歌名／歌手／歌單關鍵字，不要「播放」「馬上」「下一首」「序列」等贅字。" +
+        "可能會給你同一句話的多個語音辨識候選（第 1 個最可能，可能有中英文不同寫法或同音錯字），請選最合理的那個解讀，query 用最乾淨正確的寫法（英文歌名就用英文）。" +
         "模糊需求（例如「來點適合下雨騎車聽的歌」）用 play_playlist，query 給 2～4 個適合搜尋歌單的關鍵字。next/previous/pause/resume 的 query 為空字串。"
 
     /** 從 OpenAI（choices[0].message.content）或 Gemini（candidates[0].content.parts[0].text）回應取出指令；任何問題都回 null。 */
@@ -241,6 +271,13 @@ object AiIntentParse {
             else -> null
         }
     } catch (_: Exception) { null }
+
+    /** 給 AI 的使用者訊息：只有一個候選就原樣，多個就列出來。 */
+    fun userContent(candidates: List<String>): String {
+        val c = candidates.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(5)
+        if (c.size <= 1) return c.firstOrNull().orEmpty()
+        return "語音辨識候選（第 1 個最可能）：\n" + c.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
+    }
 
     fun openAiBody(model: String, text: String, reasoningNone: Boolean): String = JSONObject().apply {
         put("model", model)

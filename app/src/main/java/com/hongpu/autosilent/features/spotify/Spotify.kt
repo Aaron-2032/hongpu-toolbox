@@ -18,7 +18,7 @@ import java.net.URLEncoder
  */
 object Spotify {
     const val REDIRECT_URI = "com.hongpu.autosilent://spotify-callback"
-    const val SCOPES = "user-modify-playback-state user-read-playback-state playlist-read-private playlist-read-collaborative"
+    const val SCOPES = "user-modify-playback-state user-read-playback-state playlist-read-private playlist-read-collaborative user-library-read"
     const val SPOTIFY_PKG = "com.spotify.music"
     private const val AUTH = "https://accounts.spotify.com/authorize"
     private const val TOKEN = "https://accounts.spotify.com/api/token"
@@ -31,7 +31,13 @@ object Spotify {
     fun isLinked(c: Context) = !sp(c).getString("refresh", null).isNullOrEmpty()
 
     fun unlink(c: Context) = sp(c).edit().remove("access").remove("refresh").remove("expires_at")
-        .remove("verifier").remove("state").remove("scope").apply()
+        .remove("verifier").remove("state").remove("scope").remove("scope_ver").remove("scope_forbidden").apply()
+
+    /** 這次連結時要求的權限版本（v2.13 = 2，加入已按讚的歌曲）。 */
+    fun scopeVersion(c: Context) = sp(c).getInt("scope_ver", 0)
+    /** /me/tracks 或 /me/playlists 回 403 時記下來，設定頁會提示重新連結。 */
+    fun markForbidden(c: Context) = sp(c).edit().putBoolean("scope_forbidden", true).apply()
+    fun needsRelink(c: Context) = ScopeVersion.needsRelink(isLinked(c), scope(c), sp(c).getBoolean("scope_forbidden", false))
 
     /** 目前授權的權限（v2.9 以前連結的沒有記錄 → 視為沒有私人歌單權限）。 */
     fun scope(c: Context) = sp(c).getString("scope", "") ?: ""
@@ -80,7 +86,7 @@ object Spotify {
             if (status !in 200..299) return "換取權杖失敗（$status）：" + SpotifyParse.errorReason(resp).ifEmpty { resp.take(120) }
             save(c, SpotifyParse.token(resp, System.currentTimeMillis()))
             saveScope(c, resp)
-            sp(c).edit().remove("verifier").remove("state").apply()
+            sp(c).edit().remove("verifier").remove("state").remove("scope_forbidden").putInt("scope_ver", ScopeVersion.CURRENT).apply()
             null
         } catch (e: Exception) { "連線失敗：${e.message}" }
     }
@@ -114,6 +120,10 @@ object Spotify {
         if (r.first == 401) r = http(method, API + path, accessToken(c, forceRefresh = true), body, "application/json")
         return r
     }
+
+    /** GET 一個 API 路徑或 Spotify 回的完整 next 網址（分頁）。 */
+    fun get(c: Context, pathOrUrl: String): Pair<Int, String> =
+        api(c, "GET", if (pathOrUrl.startsWith(API)) pathOrUrl.removePrefix(API) else pathOrUrl)
 
     fun search(c: Context, q: String): List<Track> {
         val (status, resp) = api(c, "GET", "/search?q=" + enc(q) + "&type=track&market=TW&limit=5")

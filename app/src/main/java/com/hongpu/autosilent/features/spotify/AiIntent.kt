@@ -34,6 +34,8 @@ object AiIntent {
     private const val TIMEOUT_MS = 4000
 
     /** 回傳 (指令, 錯誤說明)。 */
+    fun parse(c: Context, candidates: List<String>): Pair<VoiceIntent?, String?> = parse(c, AiIntentParse.userContent(candidates))
+
     fun parse(c: Context, text: String): Pair<VoiceIntent?, String?> {
         val p = VoicePrefs.provider(c)
         val key = VoicePrefs.apiKey(c, p)
