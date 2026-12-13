@@ -510,7 +510,8 @@ class SpotifyVoiceActivity : Activity() {
                 var ai: VoiceIntent? = null
                 val local = LocalIntentParser.parse(text)
                 // 控制指令（下一首／暫停…）不用等 AI
-                val isControl = local == VoiceIntent.NextTrack || local == VoiceIntent.PreviousTrack || local == VoiceIntent.Pause || local == VoiceIntent.Resume
+                val isControl = local == VoiceIntent.NextTrack || local == VoiceIntent.PreviousTrack || local == VoiceIntent.Pause || local == VoiceIntent.Resume ||
+                    local is VoiceIntent.SetShuffle || local is VoiceIntent.SetRepeat || local == VoiceIntent.RestartCurrent || local is VoiceIntent.PlayCollection
                 if (useAi && !isControl) {
                     val (r, err) = AiIntent.parse(this, cands)
                     ai = r
@@ -536,13 +537,20 @@ class SpotifyVoiceActivity : Activity() {
                     VoiceIntent.PreviousTrack -> control(Spotify.previous(this), "已回到上一首")
                     VoiceIntent.Pause -> control(Spotify.pause(this), "已暫停")
                     VoiceIntent.Resume -> control(Spotify.resume(this), "繼續播放")
+                    is VoiceIntent.SetShuffle -> control(Spotify.setShuffle(this, res.intent.on), if (res.intent.on) "已開啟隨機播放" else "已關閉隨機播放")
+                    is VoiceIntent.SetRepeat -> control(Spotify.setRepeatMode(this, res.intent.mode), when (res.intent.mode) {
+                        "track" -> "已開啟單曲循環"; "off" -> "已關閉循環"; else -> "已開啟清單循環" })
+                    VoiceIntent.RestartCurrent -> control(Spotify.seekToPosition(this, 0), "已從頭播放")
                     else -> ui { fail("無法執行", note) }
                 }
             }
             is Resolution.Context -> {
                 val badge = if (res.viaAlias) "語音關鍵字命中" else "你的播放清單"
+                val sh = applyShuffle(res.shuffle)
+                val offset = PlaybackBodies.startOffset(res.uri, res.shuffle, res.fromStart, res.trackCount)
+                val extra = modeNote(sh, res.fromStart)
                 ui { setState("正在開始播放…", det = "${res.name}（$badge）") }
-                playContext(res.uri) { ui { success("正在播放", res.name, badge) } }
+                playContext(res.uri, offset) { val e2 = modeNote(finishShuffle(sh), res.fromStart); ui { success("正在播放", res.name, listOf(badge, e2).filter { it.isNotEmpty() }.joinToString(" · ")) } }
             }
             is Resolution.LibraryTrack -> {
                 val t = res.track.toTrack()
@@ -556,12 +564,17 @@ class SpotifyVoiceActivity : Activity() {
                 val track = findTrackAny(res.queries) ?: run { ui { fail("找不到「$q」", note) }; return }
                 deliver(track, res.playNow, null)
             }
-            is Resolution.NotInMyPlaylists ->
-                ui { fail("在你的播放清單裡找不到對應清單", "「${res.query}」・可到設定頁同步清單或加上語音關鍵字（已開啟「只播我的清單」）") }
+            is Resolution.NotInMyPlaylists -> {
+                // 找不到清單時，隨機設定仍然照使用者說的調整
+                val sh = applyShuffle(res.shuffle)
+                ui { fail("在你的播放清單裡找不到對應清單", "「${res.query}」・可到設定頁同步清單或加上語音關鍵字（已開啟「只播我的清單」）" + modeNote(sh, false).let { if (it.isEmpty()) "" else "・$it" }) }
+            }
             is Resolution.PublicPlaylist -> {
                 val pl = Spotify.searchPlaylists(this, res.query).firstOrNull() ?: run { ui { fail("找不到歌單「${res.query}」", note) }; return }
+                val sh = applyShuffle(res.shuffle)
+                val offset = PlaybackBodies.startOffset(pl.uri, res.shuffle, res.fromStart, null)
                 ui { setState("正在開始播放…", det = "歌單：${pl.name}") }
-                playContext(pl.uri) { ui { success("正在播放歌單", pl.name, pl.owner.ifEmpty { "Spotify 公開歌單" }) } }
+                playContext(pl.uri, offset) { val e2 = modeNote(finishShuffle(sh), res.fromStart); ui { success("正在播放歌單", pl.name, listOf(pl.owner.ifEmpty { "Spotify 公開歌單" }, e2).filter { it.isNotEmpty() }.joinToString(" · ")) } }
             }
             is Resolution.LivePlaylist -> {
                 val pl = findPlaylist(res.query, res.onlyMine) ?: run {
@@ -571,8 +584,10 @@ class SpotifyVoiceActivity : Activity() {
                         else fail("找不到歌單「${res.query}」", note)
                     }; return
                 }
+                val sh = applyShuffle(res.shuffle)
+                val offset = PlaybackBodies.startOffset(pl.uri, res.shuffle, res.fromStart, null)
                 ui { setState("正在開始播放…", det = "歌單：${pl.name}") }
-                playContext(pl.uri) { ui { success("正在播放歌單", pl.name, pl.owner.ifEmpty { "Spotify 歌單" }) } }
+                playContext(pl.uri, offset) { val e2 = modeNote(finishShuffle(sh), res.fromStart); ui { success("正在播放歌單", pl.name, listOf(pl.owner.ifEmpty { "Spotify 歌單" }, e2).filter { it.isNotEmpty() }.joinToString(" · ")) } }
             }
             is Resolution.Artist -> {
                 val ar = SpotifyLists.bestArtist(res.query, Spotify.searchArtists(this, res.query))
@@ -639,9 +654,35 @@ class SpotifyVoiceActivity : Activity() {
         else ui { openInSpotify(track) }
     }
 
-    private fun playContext(uri: String, ok: () -> Unit) {
-        var result = Spotify.playContext(this, uri)
-        if (result == Spotify.Play.NO_DEVICE) result = wakeSpotifyAndRun("{\"context_uri\":\"$uri\"}")
+    /** v2.14：複合指令先調隨機。[pendingShuffle]：當時沒有裝置而沒設成功，等清單開始播放後再補設一次。 */
+    private var pendingShuffle: Boolean? = null
+
+    /** 回傳實際結果說明（null＝沒要求或沒成功）。沒有裝置時不擋，後面播放清單會喚醒 Spotify。 */
+    private fun applyShuffle(on: Boolean?): Boolean? {
+        pendingShuffle = null
+        if (on == null) return null
+        ui { setState(if (on) "開啟隨機播放…" else "關閉隨機播放…") }
+        val ok = try { Spotify.setShuffle(this, on) == Spotify.Ctl.OK } catch (_: Exception) { false }
+        if (!ok) pendingShuffle = on
+        return if (ok) on else null
+    }
+
+    /** 清單開始播放後呼叫：補上先前沒設成功的隨機設定，回傳最後的說明用狀態。 */
+    private fun finishShuffle(applied: Boolean?): Boolean? {
+        val p = pendingShuffle ?: return applied
+        pendingShuffle = null
+        return try { if (Spotify.setShuffle(this, p) == Spotify.Ctl.OK) p else applied } catch (_: Exception) { applied }
+    }
+
+    private fun modeNote(shuffleApplied: Boolean?, fromStart: Boolean): String = listOfNotNull(
+        when (shuffleApplied) { true -> "隨機播放已開啟"; false -> "隨機播放已關閉"; null -> null },
+        if (fromStart) "從第 1 首開始" else null,
+    ).joinToString(" · ")
+
+    private fun playContext(uri: String, offset: Int? = null, ok: () -> Unit) {
+        var result = Spotify.playContext(this, uri, offset)
+        if (result == Spotify.Play.NO_DEVICE) result = wakeSpotifyAndRun(PlaybackBodies.context(uri, offset))
+        if (result == Spotify.Play.NO_DEVICE && offset != null) result = wakeSpotifyAndRun(PlaybackBodies.context(uri, null))
         if (result == Spotify.Play.OK) ok()
         else ui {
             try {

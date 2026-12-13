@@ -132,6 +132,14 @@ sealed class VoiceIntent {
     object PreviousTrack : VoiceIntent() { override fun toString() = "PreviousTrack" }
     object Pause : VoiceIntent() { override fun toString() = "Pause" }
     object Resume : VoiceIntent() { override fun toString() = "Resume" }
+    /** v2.14：開／關隨機播放。 */
+    data class SetShuffle(val on: Boolean) : VoiceIntent()
+    /** v2.14：循環模式（track＝單曲、context＝清單、off＝關閉）。 */
+    data class SetRepeat(val mode: String) : VoiceIntent()
+    /** v2.14：目前這首從頭播（seek 0）。 */
+    object RestartCurrent : VoiceIntent() { override fun toString() = "RestartCurrent" }
+    /** v2.14：複合指令，先調隨機（[shuffle]）或從頭（[fromStart]），再播後面的清單／已按讚的歌曲。 */
+    data class PlayCollection(val target: String, val shuffle: Boolean? = null, val fromStart: Boolean = false) : VoiceIntent()
 
     fun label(): String = when (this) {
         is PlayTrack -> "播放歌曲「$query」"
@@ -143,6 +151,10 @@ sealed class VoiceIntent {
         PreviousTrack -> "上一首"
         Pause -> "暫停"
         Resume -> "繼續播放"
+        is SetShuffle -> if (on) "開啟隨機播放" else "關閉隨機播放"
+        is SetRepeat -> when (mode) { "track" -> "單曲循環"; "off" -> "關閉循環"; else -> "清單循環" }
+        RestartCurrent -> "從頭播放"
+        is PlayCollection -> (if (shuffle == true) "開隨機播放 " else if (shuffle == false) "關隨機播放 " else if (fromStart) "從頭播放 " else "播放 ") + "「$target」"
     }
 }
 
@@ -186,7 +198,16 @@ object LocalIntentParser {
     fun parse(raw: String): VoiceIntent {
         val s0 = normalize(StopWord.strip(raw))
         val s1 = s0.replace(POLITE, "").trim().ifEmpty { s0 }
-        for (s in listOf(s1, s0).distinct()) command(s)?.let { return it }
+        val variants = listOf(s1, s0).distinct()
+        // v2.14：單獨的隨機／循環／從頭指令先判斷（整句完全相同才算），否則「歌單循環」會被當成清單名稱
+        for (s in variants) PlaybackCommands.parseBare(s)?.let { return it }
+        for (s in variants) command(s)?.let { c ->
+            // v2.14：「關隨機播開車歌單」「從頭播運動歌單」會先被清單規則接走 → 若其實是複合指令就改用複合指令
+            if (c is VoiceIntent.PlayPlaylist) PlaybackCommands.parseCompound(s)?.let { return it }
+            return c
+        }
+        // v2.14：複合指令（開／關隨機再播清單、從頭播清單）放在既有規則之後，不影響原本的判斷
+        for (s in variants) PlaybackCommands.parse(s)?.let { return it }
         // 預設：加入待播序列（Spotify 沒在播時，執行端會改成直接播放）
         return VoiceIntent.QueueTrack(trackQuery(s0).ifBlank { trackQuery(s1) }.ifBlank { s0 })
     }
@@ -235,11 +256,13 @@ object LocalIntentParser {
 /** AI 語意辨識：提示詞與回應解析（網路呼叫在 AiIntent.kt）。 */
 object AiIntentParse {
     const val SYSTEM = "你是 Spotify 語音指令解析器。使用者用中文或英文說一句話，判斷他要做什麼，只輸出 JSON：" +
-        "{\"action\":\"play_track|queue_track|play_playlist|play_artist|next|previous|pause|resume\",\"query\":\"搜尋字\"}。" +
+        "{\"action\":\"play_track|queue_track|play_playlist|play_artist|next|previous|pause|resume|shuffle_on|shuffle_off|repeat_track|repeat_context|repeat_off|restart|play_collection\",\"query\":\"搜尋字\"}。" +
         "最重要的規則：單首歌一律預設 queue_track（加入待播序列），包含直接說歌名、「播／放／聽 X」「播一首 X」「下一首 X」「加入序列 X」。" +
         "只有明確要求立刻播放（「馬上播」「立刻播」「立即播」「現在播」「直接播」「改播」「切換成」「play now」「immediately」等）才用 play_track。" +
         "只說「下一首」是 next；換歌單／播放清單是 play_playlist；「X 的歌」是 play_artist。" +
         "query 只放歌名／歌手／歌單關鍵字，不要「播放」「馬上」「下一首」「序列」等贅字。" +
+        "shuffle_on/shuffle_off 是開／關隨機播放；repeat_track 單曲循環、repeat_context 清單循環、repeat_off 關閉循環；restart 是目前這首從頭播。" +
+        "先開／關隨機再播某個清單或已按讚的歌曲（例如「關隨機播 2026」），或「從頭播某清單」，用 play_collection，query 只放清單名稱或關鍵字，並加 \"shuffle\":true/false（沒提到就不要加）與 \"from_start\":true/false。" +
         "可能會給你同一句話的多個語音辨識候選（第 1 個最可能，可能有中英文不同寫法或同音錯字），請選最合理的那個解讀，query 用最乾淨正確的寫法（英文歌名就用英文）。" +
         "模糊需求（例如「來點適合下雨騎車聽的歌」）用 play_playlist，query 給 2～4 個適合搜尋歌單的關鍵字。next/previous/pause/resume 的 query 為空字串。"
 
@@ -268,6 +291,15 @@ object AiIntentParse {
             "previous" -> VoiceIntent.PreviousTrack
             "pause" -> VoiceIntent.Pause
             "resume" -> VoiceIntent.Resume
+            "shuffle_on" -> VoiceIntent.SetShuffle(true)
+            "shuffle_off" -> VoiceIntent.SetShuffle(false)
+            "repeat_track", "repeat_one" -> VoiceIntent.SetRepeat("track")
+            "repeat_context", "repeat_all" -> VoiceIntent.SetRepeat("context")
+            "repeat_off" -> VoiceIntent.SetRepeat("off")
+            "restart" -> VoiceIntent.RestartCurrent
+            "play_collection" -> if (q.isNotEmpty()) VoiceIntent.PlayCollection(q,
+                if (o.has("shuffle") && !o.isNull("shuffle")) o.optBoolean("shuffle") else null,
+                o.optBoolean("from_start", false)) else null
             else -> null
         }
     } catch (_: Exception) { null }
@@ -285,13 +317,13 @@ object AiIntentParse {
             .put(JSONObject().put("role", "user").put("content", text)))
         put("response_format", JSONObject().put("type", "json_object"))
         if (reasoningNone) put("reasoning_effort", "none") else put("temperature", 0)
-        put("max_completion_tokens", 120)
+        put("max_completion_tokens", 160)
     }.toString()
 
     fun geminiBody(text: String): String = JSONObject().apply {
         put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
         put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", text)))))
-        put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("temperature", 0).put("maxOutputTokens", 120))
+        put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("temperature", 0).put("maxOutputTokens", 160))
     }.toString()
 }
 

@@ -246,14 +246,22 @@ class PersonalLibraryMatcher(
 sealed class Resolution {
     data class Control(val intent: VoiceIntent) : Resolution()
     /** 直接播放清單／已按讚的歌曲。[viaAlias] = 自訂關鍵字命中。 */
-    data class Context(val uri: String, val name: String, val viaAlias: Boolean) : Resolution()
+    data class Context(
+        val uri: String, val name: String, val viaAlias: Boolean,
+        /** v2.14：播放前先開（true）／關（false）隨機；null＝不動。 */
+        val shuffle: Boolean? = null,
+        /** v2.14：從第 1 首開始。 */
+        val fromStart: Boolean = false,
+        /** 已知曲目數（開隨機時挑隨機起播位置用）。 */
+        val trackCount: Int? = null,
+    ) : Resolution()
     data class LibraryTrack(val track: LibTrack, val playNow: Boolean, val score: Double) : Resolution()
     data class GlobalTrack(val queries: List<String>, val playNow: Boolean) : Resolution()
-    data class PublicPlaylist(val query: String) : Resolution()
+    data class PublicPlaylist(val query: String, val shuffle: Boolean? = null, val fromStart: Boolean = false) : Resolution()
     /** 開了「只播我的清單」但自己的清單裡找不到。 */
-    data class NotInMyPlaylists(val query: String) : Resolution()
+    data class NotInMyPlaylists(val query: String, val shuffle: Boolean? = null, val fromStart: Boolean = false) : Resolution()
     /** 還沒同步過清單：交給即時 API（照樣遵守「只播我的清單」）。 */
-    data class LivePlaylist(val query: String, val onlyMine: Boolean) : Resolution()
+    data class LivePlaylist(val query: String, val onlyMine: Boolean, val shuffle: Boolean? = null, val fromStart: Boolean = false) : Resolution()
     data class Artist(val query: String) : Resolution()
 }
 
@@ -270,6 +278,13 @@ object VoiceResolver {
         val local = LocalIntentParser.parse(primary)
         if (isControl(local)) return Resolution.Control(local)
         if (ai != null && isControl(ai)) return Resolution.Control(ai)
+
+        // v2.14：隨機／循環／從頭。主要結果與其他候選若被判成這些指令就採用（但整句若正好是清單關鍵字，關鍵字優先）
+        val pc = playbackCommand(cands, matcher)
+        if (pc is VoiceIntent.PlayCollection) return resolveCollection(pc, cache, matcher)
+        if (pc != null) return Resolution.Control(pc)
+        if (ai is VoiceIntent.PlayCollection) return resolveCollection(ai, cache, matcher)
+        if (ai != null && isPlaybackControl(ai)) return Resolution.Control(ai)
 
         matcher.matchAlias(cands)?.let { return Resolution.Context(it.uri, it.name, viaAlias = true) }
 
@@ -298,6 +313,47 @@ object VoiceResolver {
             }
             else -> Resolution.Control(intent)
         }
+    }
+
+    private fun isPlaybackControl(i: VoiceIntent) =
+        i is VoiceIntent.SetShuffle || i is VoiceIntent.SetRepeat || i == VoiceIntent.RestartCurrent
+
+    private fun isNewPlayback(i: VoiceIntent) = isPlaybackControl(i) || i is VoiceIntent.PlayCollection
+
+    private fun playbackCommand(cands: List<String>, matcher: PersonalLibraryMatcher): VoiceIntent? {
+        for (c in cands) {
+            val l = LocalIntentParser.parse(c)
+            if (!isNewPlayback(l)) continue
+            if (matcher.matchAlias(listOf(c)) != null) return null // 整句就是某個清單的關鍵字 → 照舊播清單
+            return l
+        }
+        return null
+    }
+
+    /** 複合指令的對象：自訂關鍵字 → 已按讚的常見說法 → 自己的清單 → （沒開只播我的清單）公開搜尋。 */
+    private fun resolveCollection(pc: VoiceIntent.PlayCollection, cache: LibraryCache, matcher: PersonalLibraryMatcher): Resolution {
+        val t = pc.target.trim()
+        fun ctx(uri: String, name: String, alias: Boolean, count: Int?) =
+            Resolution.Context(uri, name, alias, pc.shuffle, pc.fromStart, count)
+        matcher.matchAlias(listOf(t))?.let { hit ->
+            val count = (hit as? PersonalLibraryMatcher.AliasHit.Playlist)?.playlist?.trackCount
+            return ctx(hit.uri, hit.name, true, count)
+        }
+        val liked = cache.likedContextUri
+        if (liked != null && PlaybackCommands.isLikedWord(t)) return ctx(liked, PersonalLibraryMatcher.LIKED_SOURCE, false, cache.likedCount)
+        val local = LocalIntentParser.parse(t)
+        if (local is VoiceIntent.PlayPlaylist && local.query.isBlank() && liked != null && PlaybackCommands.isLikedWord(t))
+            return ctx(liked, PersonalLibraryMatcher.LIKED_SOURCE, false, cache.likedCount)
+        val q = when (local) {
+            is VoiceIntent.PlayPlaylist -> local.query.ifBlank { t }
+            is VoiceIntent.QueueTrack -> local.query
+            is VoiceIntent.PlayTrack -> local.query
+            else -> t
+        }
+        if (cache.playlists.isEmpty()) return Resolution.LivePlaylist(q, cache.onlyMyPlaylists, pc.shuffle, pc.fromStart)
+        matcher.matchPlaylist(listOf(q, t).distinct())?.let { return ctx(it.playlist.uri, it.playlist.name, false, it.playlist.trackCount) }
+        return if (cache.onlyMyPlaylists) Resolution.NotInMyPlaylists(q, pc.shuffle, pc.fromStart)
+        else Resolution.PublicPlaylist(q, pc.shuffle, pc.fromStart)
     }
 
     private fun trackQuery(i: VoiceIntent) = when (i) { is VoiceIntent.QueueTrack -> i.query; is VoiceIntent.PlayTrack -> i.query; else -> null }

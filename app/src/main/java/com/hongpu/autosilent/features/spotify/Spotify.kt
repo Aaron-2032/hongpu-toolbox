@@ -193,13 +193,65 @@ object Spotify {
         check(s, r, what); return Ctl.OK
     }
 
-    /** 播放整個歌單／歌手（context_uri）。 */
-    fun playContext(c: Context, contextUri: String): Play {
-        val body = "{\"context_uri\":\"$contextUri\"}"
+    /** 播放整個歌單／歌手（context_uri）。[offsetPosition]：從第幾首開始（0 起算；已按讚的歌曲不支援，會自動不帶）。 */
+    fun playContext(c: Context, contextUri: String, offsetPosition: Int? = null): Play {
+        val body = PlaybackBodies.context(contextUri, offsetPosition)
+        val withOffset = body.contains("\"offset\"")
         val (s1, r1) = api(c, "PUT", "/me/player/play", body)
         if (s1 in 200..299) return Play.OK
+        // 帶 offset 被 Spotify 拒絕（例如清單變短、不支援）→ 改成不帶 offset 再播一次
+        if (withOffset && s1 !in setOf(401, 403, 404, 429)) return playContext(c, contextUri, null)
         if (s1 != 404) check(s1, r1, "播放")
-        return if (playOnAnyDevice(c, body)) Play.OK else Play.NO_DEVICE
+        if (playOnAnyDevice(c, body)) return Play.OK
+        if (withOffset && playOnAnyDevice(c, PlaybackBodies.context(contextUri, null))) return Play.OK
+        return Play.NO_DEVICE
+    }
+
+    // ---------- v2.14：隨機播放、循環、從頭播（都屬於 user-modify-playback-state，不需要重新連結） ----------
+
+    /** 目前使用中（或最近使用）的裝置 id；沒有就 null。 */
+    private fun activeDeviceId(c: Context): String? = try {
+        val (s, r) = api(c, "GET", "/me/player")
+        if (s == 200) org.json.JSONObject(r).optJSONObject("device")?.optString("id")?.takeIf { it.isNotEmpty() } else null
+    } catch (_: Exception) { null }
+
+    /** PUT 播放設定；沒有使用中裝置時帶上裝置 id 再試（先用目前播放器的裝置，再用裝置清單）。 */
+    private fun putSetting(c: Context, path: String, what: String): Ctl {
+        var (s, r) = api(c, "PUT", path)
+        if (s == 404) {
+            val id = activeDeviceId(c) ?: run {
+                val (ds, dr) = api(c, "GET", "/me/player/devices")
+                if (ds in 200..299) SpotifyParse.pickDevice(dr) else null
+            } ?: return Ctl.NO_DEVICE
+            api(c, "PUT", path + "&device_id=" + enc(id)).let { s = it.first; r = it.second }
+            if (s == 404) return Ctl.NO_DEVICE
+        }
+        check(s, r, what); return Ctl.OK
+    }
+
+    fun setShuffle(c: Context, on: Boolean): Ctl = putSetting(c, "/me/player/shuffle?state=$on", if (on) "開啟隨機播放" else "關閉隨機播放")
+
+    /** [mode]：track（單曲循環）／context（清單循環）／off。 */
+    fun setRepeatMode(c: Context, mode: String): Ctl {
+        val m = if (mode in setOf("track", "context", "off")) mode else "off"
+        return putSetting(c, "/me/player/repeat?state=$m", "設定循環")
+    }
+
+    /**
+     * 跳到指定位置（預設 0＝這首從頭）。暫停中 Spotify 只會移動位置、不會自動開始播，
+     * 所以暫停時順手繼續播放。沒有使用中裝置回 NO_DEVICE。
+     */
+    fun seekToPosition(c: Context, positionMs: Long = 0): Ctl {
+        var paused = false
+        try {
+            val (ps, pr) = api(c, "GET", "/me/player")
+            if (ps == 200) paused = !org.json.JSONObject(pr).optBoolean("is_playing", true)
+        } catch (_: Exception) {}
+        val (s, r) = api(c, "PUT", "/me/player/seek?position_ms=$positionMs")
+        if (s == 404) return Ctl.NO_DEVICE
+        check(s, r, "從頭播放")
+        if (paused) try { resume(c) } catch (_: Exception) {}
+        return Ctl.OK
     }
 
     /** 自己的歌單（需要 playlist-read-private；舊連結會 403 → 回 null，改用公開搜尋）。 */
