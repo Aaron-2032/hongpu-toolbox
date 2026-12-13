@@ -53,7 +53,7 @@ import kotlin.concurrent.thread
  * 音訊流程：取得短暫音訊焦點（Spotify 暫停）→ 麥克風改用藍牙耳機 → 提示音 → 語音辨識
  *          → 一辨識完就「先」還原音訊路由、放開焦點（Spotify 才會用高音質 A2DP 播放）→ 搜尋並播放。
  */
-class SpotifyVoiceActivity : Activity() {
+class SpotifyVoiceActivity : Activity(), com.hongpu.autosilent.features.voicemsg.PauseHolder {
     companion object {
         const val EXTRA_FROM_ASSIST = "from_assist"
         private const val KEY_MUTED = "voice_muted_music"
@@ -103,6 +103,22 @@ class SpotifyVoiceActivity : Activity() {
     private var pendingReply: Pair<RecentNotif, String>? = null
     private var confirmRec: SpeechRecognizer? = null
     private val confirmTimeout = Runnable { decideReply(ConfirmReply.Decision.CANCEL) }
+    /**
+     * 唸訊息／回覆期間由這個畫面持有「暫停音樂」：音樂在唸完、聽完確認、唸完結果之前都不會恢復，
+     * 中途不會因為 TTS 唸完一段就提早歸還而讓 Spotify 插播。
+     */
+    private var musicHeld = false
+
+    override fun pause() {
+        musicHeld = true
+        com.hongpu.autosilent.features.voicemsg.MusicPause.coordinator(this).pause(this)
+    }
+
+    override fun release() {
+        if (!musicHeld) return
+        musicHeld = false
+        com.hongpu.autosilent.features.voicemsg.MusicPause.coordinator(this).release(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -518,13 +534,15 @@ class SpotifyVoiceActivity : Activity() {
 
     private fun onHeard(text: String, candidates: List<String> = listOf(text)) {
         done = true
-        releaseAudio() // 先還原音訊，Spotify 播放才會是高音質
-        recognizer?.destroy(); recognizer = null
-        goBtn.visibility = View.GONE
         val cands = (listOf(text) + candidates).map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(5)
         // 先看是不是「唸訊息／回覆訊息」：第一候選優先；其他候選只接受「唸訊息」（回覆內容一定要用第一候選，避免送錯字）
         val notif = NotificationVoiceCommands.parse(cands.first())
             ?: cands.drop(1).asSequence().mapNotNull { NotificationVoiceCommands.parse(it) as? NotifCommand.ReadMessages }.firstOrNull()
+        // 是的話先接手暫停音樂，再歸還收音用的焦點，音樂才不會在中間恢復
+        if (notif != null) pause()
+        releaseAudio() // 先還原音訊，Spotify 播放才會是高音質
+        recognizer?.destroy(); recognizer = null
+        goBtn.visibility = View.GONE
         if (notif != null) { handleNotif(notif, text); return }
         if (!Spotify.isLinked(this)) { fail("尚未連結 Spotify", "請到小工具箱 →「耳機語音切歌」完成設定"); return }
         val useAi = VoicePrefs.aiReady(this)
@@ -786,6 +804,7 @@ class SpotifyVoiceActivity : Activity() {
     private fun restart() {
         recognizer?.cancel()
         dropPendingReply()
+        release()
         start()
     }
 
@@ -815,6 +834,7 @@ class SpotifyVoiceActivity : Activity() {
         try { confirmRec?.destroy() } catch (_: Exception) {}
         confirmRec = null
         speaker?.shutdown(); speaker = null
+        release() // 畫面關閉：恢復音樂
         releaseAudio()
         super.onDestroy()
     }
@@ -824,7 +844,9 @@ class SpotifyVoiceActivity : Activity() {
     private fun speaker(): VoiceSpeaker = speaker ?: VoiceSpeaker(this).also { speaker = it }
 
     /** 唸出 [text]，唸完後 [then]（畫面關閉等）。 */
-    private fun say(text: String, then: (() -> Unit)? = null) = speaker().speak(text) { ui { then?.invoke() } }
+    /** 唸出 [text]，唸完後 [then]；[endPause]＝true 表示這是這段互動最後一句，唸完就恢復音樂。 */
+    private fun say(text: String, endPause: Boolean = true, then: (() -> Unit)? = null) =
+        speaker().speak(text) { ui { if (endPause) release(); then?.invoke() } }
 
     private fun handleNotif(cmd: NotifCommand, heardText: String) {
         done = true
@@ -871,8 +893,9 @@ class SpotifyVoiceActivity : Activity() {
         retryBtn.visibility = View.GONE; goBtn.visibility = View.GONE
         sendBtn.visibility = View.VISIBLE
         setState("確認回覆", Color.rgb(255, 214, 10), heardText = "『$text』", det = "給 ${target.appLabel} 的${target.sender}\n說「送出」才會發送，說「取消」就不送")
-        requestFocus() // 唸草稿與聽確認期間讓音樂暫停
-        say(NotifSpeech.draft(target, text)) { listenConfirm() }
+        pause() // 唸草稿、聽確認、唸結果期間全程暫停音樂
+        requestFocus()
+        say(NotifSpeech.draft(target, text), endPause = false) { listenConfirm() }
     }
 
     private fun listenConfirm() {

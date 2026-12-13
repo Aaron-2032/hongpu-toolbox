@@ -251,6 +251,7 @@ class SpotifyActivity : Activity() {
 
     override fun onDestroy() {
         testSpeaker?.shutdown(); testSpeaker = null
+        // 測試播報還沒唸完就離開設定頁：shutdown 會歸還暫停，音樂恢復
         super.onDestroy()
     }
 
