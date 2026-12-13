@@ -102,6 +102,15 @@ class ScreenshotTest {
             val f = a.javaClass.getDeclaredField("retryBtn"); f.isAccessible = true
             (f.get(a) as View).visibility = View.GONE
         }
+        shoot("voice_confirm", SpotifyVoiceActivity::class.java) { a ->
+            val m = a.javaClass.getDeclaredMethod("setState", String::class.java, Int::class.javaPrimitiveType, String::class.java, String::class.java)
+            m.isAccessible = true
+            m.invoke(a, "確認回覆", android.graphics.Color.rgb(255, 214, 10), "『我十分鐘後到』", "給 IG 的小明\n說「送出」才會發送，說「取消」就不送")
+            val f = a.javaClass.getDeclaredField("retryBtn"); f.isAccessible = true
+            (f.get(a) as View).visibility = View.GONE
+            val s = a.javaClass.getDeclaredField("sendBtn"); s.isAccessible = true
+            (s.get(a) as View).visibility = View.VISIBLE
+        }
         shoot("namecard", NameCardActivity::class.java)
     }
 

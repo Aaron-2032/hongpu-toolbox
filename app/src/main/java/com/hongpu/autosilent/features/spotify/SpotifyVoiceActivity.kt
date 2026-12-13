@@ -34,6 +34,16 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.hongpu.autosilent.R
+import com.hongpu.autosilent.features.voicemsg.ConfirmReply
+import com.hongpu.autosilent.features.voicemsg.NotifApp
+import com.hongpu.autosilent.features.voicemsg.NotifCommand
+import com.hongpu.autosilent.features.voicemsg.NotifSpeech
+import com.hongpu.autosilent.features.voicemsg.NotificationReplyRegistry
+import com.hongpu.autosilent.features.voicemsg.NotificationVoiceCommands
+import com.hongpu.autosilent.features.voicemsg.RecentNotif
+import com.hongpu.autosilent.features.voicemsg.RecentNotifications
+import com.hongpu.autosilent.features.voicemsg.RecentQuery
+import com.hongpu.autosilent.features.voicemsg.VoiceSpeaker
 import kotlin.concurrent.thread
 
 /**
@@ -86,6 +96,14 @@ class SpotifyVoiceActivity : Activity() {
     private var mutedMusic = false
     private var pulse: ObjectAnimator? = null
 
+    // 騎車語音讀訊與回覆
+    private var speaker: VoiceSpeaker? = null
+    private lateinit var sendBtn: TextView
+    /** 等待確認的回覆草稿（只有使用者明確說「送出」或按「送出」才會發送）。 */
+    private var pendingReply: Pair<RecentNotif, String>? = null
+    private var confirmRec: SpeechRecognizer? = null
+    private val confirmTimeout = Runnable { decideReply(ConfirmReply.Decision.CANCEL) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         am = getSystemService(AudioManager::class.java)
@@ -124,6 +142,8 @@ class SpotifyVoiceActivity : Activity() {
         root.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         goBtn = bigButton("說完了，立即執行", Color.rgb(48, 209, 88), Color.BLACK) { executeNow() }.apply { visibility = View.GONE }
         root.addView(goBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(72)).apply { bottomMargin = dp(12) })
+        sendBtn = bigButton("送出", Color.rgb(48, 209, 88), Color.BLACK) { decideReply(ConfirmReply.Decision.SEND) }.apply { visibility = View.GONE }
+        root.addView(sendBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(72)).apply { bottomMargin = dp(12) })
         retryBtn = bigButton("重說一次", Color.rgb(10, 132, 255), Color.WHITE) { restart() }
         root.addView(retryBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(64)))
         root.addView(bigButton("取消", Color.rgb(44, 44, 46), Color.WHITE) { cancelAll() },
@@ -165,13 +185,13 @@ class SpotifyVoiceActivity : Activity() {
             if (isLocked()) { fail("尚未允許麥克風", "請解鎖後打開小工具箱 →「耳機語音切歌」允許麥克風"); return }
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7); return
         }
-        if (!Spotify.isLinked(this)) { fail("尚未連結 Spotify", "請到小工具箱 →「耳機語音切歌」完成設定"); return }
+        // 未連結 Spotify 也能用語音讀訊息／回覆；真的要播歌時才提醒連結
         if (Recognizers.ranked(this).isEmpty() && !canUseSystemDialog()) {
             fail("這支手機沒有語音辨識服務", "請安裝或啟用 Google App"); return
         }
         requestFocus()
         routeMicToBluetooth()
-        setState("請說出歌名…", det = if (stopMode) "說完請講「OK」結束\n例如：晴天 OK（加入待播）\n馬上播 晴天 OK（立即播放）" else "例如：晴天（加入待播）／馬上播 晴天")
+        setState("請說出歌名…", det = if (stopMode) "說完請講「OK」結束\n例如：晴天 OK（加入待播）\n馬上播 晴天 OK（立即播放）\n剛才的訊息是什麼 OK（唸訊息）" else "例如：晴天（加入待播）／馬上播 晴天\n剛才的訊息是什麼（唸訊息）")
         // 藍牙耳機：提示音改在「引擎真的開始收音」（onReadyForSpeech）時才響，響了就能說，不會吃字。
         // 手機麥克風：先響提示音再開始（媒體音量之後會暫時靜音）。
         h.postDelayed({
@@ -502,6 +522,11 @@ class SpotifyVoiceActivity : Activity() {
         recognizer?.destroy(); recognizer = null
         goBtn.visibility = View.GONE
         val cands = (listOf(text) + candidates).map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(5)
+        // 先看是不是「唸訊息／回覆訊息」：第一候選優先；其他候選只接受「唸訊息」（回覆內容一定要用第一候選，避免送錯字）
+        val notif = NotificationVoiceCommands.parse(cands.first())
+            ?: cands.drop(1).asSequence().mapNotNull { NotificationVoiceCommands.parse(it) as? NotifCommand.ReadMessages }.firstOrNull()
+        if (notif != null) { handleNotif(notif, text); return }
+        if (!Spotify.isLinked(this)) { fail("尚未連結 Spotify", "請到小工具箱 →「耳機語音切歌」完成設定"); return }
         val useAi = VoicePrefs.aiReady(this)
         setState(if (useAi) "AI 理解中…" else "處理中…", heardText = "「$text」")
         thread {
@@ -760,10 +785,12 @@ class SpotifyVoiceActivity : Activity() {
 
     private fun restart() {
         recognizer?.cancel()
+        dropPendingReply()
         start()
     }
 
     private fun cancelAll() {
+        if (pendingReply != null) { decideReply(ConfirmReply.Decision.CANCEL); return }
         done = true
         recognizer?.cancel()
         releaseAudio()
@@ -784,7 +811,140 @@ class SpotifyVoiceActivity : Activity() {
         unmuteMusic()
         pulse?.cancel()
         recognizer?.destroy(); recognizer = null
+        pendingReply = null // 畫面關掉＝不送
+        try { confirmRec?.destroy() } catch (_: Exception) {}
+        confirmRec = null
+        speaker?.shutdown(); speaker = null
         releaseAudio()
         super.onDestroy()
+    }
+
+    // ---------- 騎車語音讀訊與回覆 ----------
+
+    private fun speaker(): VoiceSpeaker = speaker ?: VoiceSpeaker(this).also { speaker = it }
+
+    /** 唸出 [text]，唸完後 [then]（畫面關閉等）。 */
+    private fun say(text: String, then: (() -> Unit)? = null) = speaker().speak(text) { ui { then?.invoke() } }
+
+    private fun handleNotif(cmd: NotifCommand, heardText: String) {
+        done = true
+        if (!RecentNotifications.accessOn(this)) {
+            fail("還沒開啟通知讀取權限", "請到小工具箱 →「耳機語音切歌」→「騎車語音讀訊與回覆」開啟")
+            say(NotifSpeech.NO_PERMISSION); return
+        }
+        val app = (cmd as? NotifCommand.ReadMessages)?.appFilter ?: (cmd as? NotifCommand.ReplyMessage)?.appFilter
+        if (app != null && !RecentNotifications.isAppEnabled(this, app)) {
+            val msg = "還沒開啟 ${NotifApp.ofKey(app)?.label ?: app} 訊息讀取，請到小工具箱開啟"
+            fail(msg, "小工具箱 →「耳機語音切歌」→「要唸的 App」"); say(msg); return
+        }
+        val now = System.currentTimeMillis()
+        val all = RecentNotifications.all(this)
+        when (cmd) {
+            is NotifCommand.ReadMessages -> {
+                val items = RecentQuery.find(all, cmd.appFilter, cmd.senderQuery, cmd.count, now)
+                val speech = NotifSpeech.read(items, cmd, now)
+                items.firstOrNull()?.let { RecentNotifications.lastReadId = it.id }
+                setState(if (items.isEmpty()) "沒有新訊息" else "訊息", if (items.isEmpty()) Color.WHITE else Color.rgb(48, 209, 88), heardText = "「$heardText」",
+                    det = speech)
+                retryBtn.visibility = View.GONE
+                say(speech) { finishSoon(1200) }
+            }
+            is NotifCommand.ReplyMessage -> {
+                val (target, c) = RecentQuery.replyTarget(all, cmd, RecentNotifications.lastReadId, now) { NotificationReplyRegistry.has(it.id) }
+                val label = NotifApp.ofKey(c.appFilter)?.label
+                when {
+                    target == null -> {
+                        val msg = if (label != null) "最近沒有收到新的 $label 訊息" else NotifSpeech.NO_TARGET
+                        fail(msg); say(msg)
+                    }
+                    !NotificationReplyRegistry.has(target.id) -> { fail(NotifSpeech.CANNOT_REPLY, "${target.appLabel}・${target.sender}"); say(NotifSpeech.CANNOT_REPLY) }
+                    c.replyText.isBlank() -> { fail("要回什麼呢？", "例如：回他 我十分鐘後到"); say(NotifSpeech.ASK_TEXT) }
+                    else -> askConfirm(target, c.replyText)
+                }
+            }
+        }
+    }
+
+    /** 第一步：唸草稿、顯示送出／取消，唸完自動聽 8 秒。 */
+    private fun askConfirm(target: RecentNotif, text: String) {
+        pendingReply = target to text
+        retryBtn.visibility = View.GONE; goBtn.visibility = View.GONE
+        sendBtn.visibility = View.VISIBLE
+        setState("確認回覆", Color.rgb(255, 214, 10), heardText = "『$text』", det = "給 ${target.appLabel} 的${target.sender}\n說「送出」才會發送，說「取消」就不送")
+        requestFocus() // 唸草稿與聽確認期間讓音樂暫停
+        say(NotifSpeech.draft(target, text)) { listenConfirm() }
+    }
+
+    private fun listenConfirm() {
+        if (pendingReply == null || isFinishing) return
+        h.removeCallbacks(confirmTimeout)
+        h.postDelayed(confirmTimeout, 8000)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return // 只能按按鈕；8 秒後取消
+        routeMicToBluetooth()
+        status.text = "請說「送出」或「取消」"
+        val a = RecognizerPlan.attempts(Recognizers.ranked(this), routed).firstOrNull() ?: return
+        h.postDelayed({
+            if (pendingReply == null) return@postDelayed
+            val r = try { SpeechRecognizer.createSpeechRecognizer(this, ComponentName(a.engine.pkg, a.engine.cls)) } catch (_: Exception) { null } ?: return@postDelayed
+            confirmRec = r
+            r.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) { if (confirmRec === r) { startPulse(true); chime(Cue.START) } }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() { if (confirmRec === r) startPulse(false) }
+                override fun onError(error: Int) { if (confirmRec === r) decideReply(ConfirmReply.Decision.CANCEL) }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (confirmRec !== r) return
+                    val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                    if (p.isNotEmpty()) heard.text = "「$p」"
+                }
+                override fun onResults(results: Bundle?) {
+                    if (confirmRec !== r) return
+                    val all = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                    decideReply(ConfirmReply.parseCandidates(all))
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            if (a.lang != null) i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, a.lang).putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, a.lang)
+            try { r.startListening(i) } catch (_: Exception) { decideReply(ConfirmReply.Decision.CANCEL) }
+        }, if (routed) 600 else 250)
+    }
+
+    private fun dropPendingReply() {
+        pendingReply = null
+        h.removeCallbacks(confirmTimeout)
+        try { confirmRec?.destroy() } catch (_: Exception) {}
+        confirmRec = null
+        speaker?.stop()
+        if (::sendBtn.isInitialized) sendBtn.visibility = View.GONE
+    }
+
+    /** 第二步：明確「送出」才發送；取消、超時、聽不清楚一律不送。 */
+    private fun decideReply(d: ConfirmReply.Decision) {
+        val (target, text) = pendingReply ?: return
+        dropPendingReply()
+        startPulse(false)
+        releaseAudio()
+        if (d != ConfirmReply.Decision.SEND) {
+            setState(NotifSpeech.CANCELLED, Color.WHITE, det = "沒有送出")
+            say(NotifSpeech.CANCELLED) { finishSoon(600) }
+            return
+        }
+        setState("傳送中…", det = "給 ${target.appLabel} 的${target.sender}")
+        thread {
+            val ok = NotificationReplyRegistry.sendReply(this, target.id, text)
+            ui {
+                if (ok) { setState(NotifSpeech.SENT, Color.rgb(48, 209, 88), heardText = "『$text』", det = "給 ${target.appLabel} 的${target.sender}"); say(NotifSpeech.SENT) { finishSoon(600) } }
+                else { fail(NotifSpeech.SEND_FAILED, "這則通知可能已被清除"); say(NotifSpeech.SEND_FAILED) }
+            }
+        }
     }
 }

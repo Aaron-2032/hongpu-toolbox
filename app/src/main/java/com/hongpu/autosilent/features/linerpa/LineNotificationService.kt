@@ -12,12 +12,18 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * LINE 新訊息通知記錄（選用，預設關閉）：只處理 jp.naver.line.android 的通知，
- * 依白名單關鍵字篩選、去重複後存進本地記錄庫。不會點開、回覆或清除通知。
+ * 通知讀取服務（全 App 只有這一個）：
+ * 1. 騎車語音讀訊與回覆：IG／LINE／Messenger…（設定頁勾選的 App）近期通知暫存在手機，最多 30 則；
+ *    回覆只在使用者語音確認「送出」後，才透過通知本身的官方回覆動作送出。
+ * 2. LINE 新訊息通知記錄（選用，預設關閉）：只處理 jp.naver.line.android，依白名單篩選、去重複後存進本地記錄庫。
+ * 不會點開或清除通知。
  */
 class LineNotificationService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null || sbn.packageName != LineNotif.LINE_PKG) return
+        if (sbn == null) return
+        // 騎車語音讀訊與回覆：IG／LINE／Messenger…近期通知（只存在手機），與 LINE 抓取開關無關
+        try { com.hongpu.autosilent.features.voicemsg.RecentNotifications.onPosted(this, sbn) } catch (_: Exception) {}
+        if (sbn.packageName != LineNotif.LINE_PKG) return
         if (!LineRpa.notifEnabled(this)) return
         try { handle(this, sbn) } catch (_: Exception) {}
     }

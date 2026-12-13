@@ -48,6 +48,8 @@ class SpotifyActivity : Activity() {
     private lateinit var plHeader: TextView
     private lateinit var plBox: LinearLayout
     private var syncMsg: String? = null
+    private lateinit var notifPill: TextView
+    private var testSpeaker: com.hongpu.autosilent.features.voicemsg.VoiceSpeaker? = null
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     private val mkListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> runOnUiThread { refreshTap() } }
 
@@ -173,6 +175,8 @@ class SpotifyActivity : Activity() {
         }.view)
         ga.add(aiKeyBox, Ui.dp(c, 16))
 
+        buildVoiceMsgSection(col)
+
         val g5 = Ui.group(c, col, "說法範例", null)
         listOf("晴天" to "直接說歌名：加入待播序列（預設，不會馬上切歌）",
             "馬上播 晴天" to "「馬上／立刻／現在／直接 播」才會立即切歌",
@@ -182,7 +186,12 @@ class SpotifyActivity : Activity() {
             "開隨機／關隨機" to "播到一半也可以開或關隨機播放（關閉隨機、取消隨機、不要隨機…）",
             "關隨機播 2026／開隨機播按讚" to "先調隨機，再播放清單或已按讚的歌曲",
             "從頭播／從頭播 2026" to "這首回到 0:00；帶清單時從清單第 1 首開始",
-            "單曲循環／清單循環／關閉循環" to "設定循環模式")
+            "單曲循環／清單循環／關閉循環" to "設定循環模式",
+            "剛才的訊息是什麼／剛剛誰傳訊息" to "唸出最新一則訊息（需開「騎車語音讀訊與回覆」）",
+            "剛才的 IG 訊息是什麼／LINE 有什麼新訊息" to "只唸某個 App（IG、LINE＝賴、Messenger、Threads＝脆、Gmail、簡訊）",
+            "最近三則 IG 訊息／剛剛小明傳了什麼" to "一次唸最多 5 則；也可以指定人",
+            "回他 我十分鐘後到" to "回覆剛剛唸的那則：先唸草稿，說「送出」才發送，說「取消」或沒回應就不送",
+            "回 IG 我在騎車等一下回／回覆小明 我到門口了" to "指定 App 或人回覆")
             .forEach { (a, b) -> g5.add(Ui.row(c, null, 0, "「$a」", b).view, Ui.dp(c, 16)) }
         col.addView(Ui.text(c, "需要網路與 Spotify Premium。Spotify 沒在播放時，加入待播會改為直接播放；完全沒開時會自動開啟它再播放（鎖定中會改為請你解鎖）。", 13f, Ui.label2(c))
             .apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 20), Ui.dp(c, 16), 0) })
@@ -209,6 +218,40 @@ class SpotifyActivity : Activity() {
         MediaKey.setEnabled(this, on)
         if (on && !MediaKey.canOverlay(this)) Ui.toast(this, "建議開啟「顯示在其他應用程式上層」，點三下才能直接跳出點歌畫面")
         refreshTap()
+    }
+
+    // ---------- 騎車語音讀訊與回覆 ----------
+
+    private fun buildVoiceMsgSection(col: LinearLayout) {
+        val c = this
+        val g = Ui.group(c, col, "騎車語音讀訊與回覆",
+            "點三下／長按耳機後說「剛才的 IG 訊息是什麼」就會用耳機唸出；說「回他 我十分鐘後到」會先唸草稿，你說「送出」才會發送，說「取消」、聽不清楚或 8 秒沒回應都不會送。訊息內容只暫存在這支手機（最多 30 則），不會上傳。")
+        notifPill = Ui.pill(c)
+        g.add(Ui.row(c, R.drawable.ic_bell, Ui.red(c), "通知讀取權限", "與 LINE 抓取共用", notifPill, chevron = true) {
+            try { startActivity(com.hongpu.autosilent.features.voicemsg.RecentNotifications.settingsIntent()) } catch (_: Exception) { Ui.toast(c, "請到 設定 → 通知 → 裝置與應用程式通知 開啟小工具箱") }
+        }.view)
+        val gApps = Ui.group(c, col, "要唸的 App", "只會唸已勾選 App 的新訊息；關閉的 App 也會從暫存中刪除。")
+        com.hongpu.autosilent.features.voicemsg.NotifApp.values().forEach { app ->
+            val sw = Ui.switch(c) { on -> com.hongpu.autosilent.features.voicemsg.RecentNotifications.setAppEnabled(c, app.key, on) }
+            Ui.setChecked(sw, com.hongpu.autosilent.features.voicemsg.RecentNotifications.isAppEnabled(c, app.key))
+            gApps.add(Ui.row(c, R.drawable.ic_chat, Ui.blue(c), app.label, "說法：" + app.spoken, sw).view)
+        }
+        gApps.add(Ui.actionRow(c, "測試耳機唸出一則範例", Ui.blue(c), R.drawable.ic_headset) {
+            testSpeaker?.shutdown()
+            val sp = com.hongpu.autosilent.features.voicemsg.VoiceSpeaker(c)
+            testSpeaker = sp
+            sp.speak(com.hongpu.autosilent.features.voicemsg.NotifSpeech.SAMPLE) { ui.post { if (testSpeaker === sp) { sp.shutdown(); testSpeaker = null } } }
+        }.view)
+    }
+
+    private fun refreshVoiceMsg() {
+        val on = com.hongpu.autosilent.features.voicemsg.RecentNotifications.accessOn(this)
+        Ui.setPill(notifPill, if (on) "已開啟" else "去開啟", if (on) Ui.green(this) else Ui.orange(this))
+    }
+
+    override fun onDestroy() {
+        testSpeaker?.shutdown(); testSpeaker = null
+        super.onDestroy()
     }
 
     private fun refreshAi() {
@@ -255,6 +298,7 @@ class SpotifyActivity : Activity() {
         loginRow.title.text = if (linked) "重新連結 Spotify" else "登入並連結 Spotify"
         scopeNote.visibility = if (Spotify.needsRelink(c)) View.VISIBLE else View.GONE
         refreshAi()
+        refreshVoiceMsg()
         refreshLibrary()
         maybeAutoSync()
     }
