@@ -5,6 +5,8 @@ import android.content.Context
 import com.hongpu.autosilent.R
 import com.hongpu.autosilent.features.autosilent.AutoSilent
 import com.hongpu.autosilent.features.autosilent.AutoSilentActivity
+import com.hongpu.autosilent.features.linerpa.LineRpa
+import com.hongpu.autosilent.features.linerpa.LineRpaActivity
 import com.hongpu.autosilent.features.marquee.MarqueeStore
 import com.hongpu.autosilent.features.marquee.MarqueeActivity
 import com.hongpu.autosilent.features.nfccard.NfcCard
@@ -37,5 +39,7 @@ object Features {
             NfcCardActivity::class.java) { NfcCard.summary(it) },
         Feature(R.drawable.ic_text, R.color.sys_orange, "桌面跑馬燈", "桌面上一行會捲動的文字",
             MarqueeActivity::class.java) { MarqueeStore.summary(it) },
+        Feature(R.drawable.ic_chat, R.color.sys_green, "LINE 抓取", "抓 LINE 客戶訊息與附件，交給 AI 或回傳雲端",
+            LineRpaActivity::class.java) { LineRpa.summary(it) },
     )
 }

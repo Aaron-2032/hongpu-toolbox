@@ -58,6 +58,22 @@ class ScreenshotTest {
         shoot("spotify$suffix", SpotifyActivity::class.java)
         shoot("nfc$suffix", NfcCardActivity::class.java)
         shoot("marquee$suffix", MarqueeActivity::class.java)
+        shoot("linerpa$suffix", com.hongpu.autosilent.features.linerpa.LineRpaActivity::class.java)
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun lineCase() {
+        val app = RuntimeEnvironment.getApplication()
+        val now = System.currentTimeMillis()
+        val c = com.hongpu.autosilent.features.linerpa.LineCase("demo", "範例客戶 採購群", com.hongpu.autosilent.features.linerpa.CaseSource.RPA,
+            now - 120_000, now - 120_000, listOf(
+                com.hongpu.autosilent.features.linerpa.ChatMessage("王小明", "請報價 A 型鋼架 20 組", "上午 10:25", date = "今天"),
+                com.hongpu.autosilent.features.linerpa.ChatMessage("王小明", "標單.xlsx", "上午 10:27", com.hongpu.autosilent.features.linerpa.MsgKind.FILE, "標單.xlsx", "52.3 KB", "今天"),
+                com.hongpu.autosilent.features.linerpa.ChatMessage("我", "收到，今天回覆您", "上午 10:30", date = "今天", outgoing = true)), pages = 3)
+        com.hongpu.autosilent.features.linerpa.LineRpa.Store.save(app, c)
+        com.hongpu.autosilent.features.linerpa.LineRpa.Store.save(app, c.copy(id = "n1", chat = "陳經理", source = com.hongpu.autosilent.features.linerpa.CaseSource.NOTIFICATION, updatedAt = now - 3_600_000))
+        shoot("linerpa_list", com.hongpu.autosilent.features.linerpa.LineRpaActivity::class.java)
+        shoot("linecase", com.hongpu.autosilent.features.linerpa.LineCaseActivity::class.java,
+            android.content.Intent(app, com.hongpu.autosilent.features.linerpa.LineCaseActivity::class.java).putExtra("case_id", "demo"))
     }
 
     @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun light() {
