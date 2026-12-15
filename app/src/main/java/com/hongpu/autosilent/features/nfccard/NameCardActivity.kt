@@ -32,6 +32,9 @@ class NameCardActivity : Activity() {
     private lateinit var nfcBtn: TextView
     private lateinit var qr: ImageView
     private lateinit var urlText: TextView
+    private lateinit var igToggle: LinearLayout
+    private lateinit var optFormal: TextView
+    private lateinit var optIg: TextView
     private val handler = Handler(Looper.getMainLooper())
     private var lastCount = -1
     private val bg = Color.BLACK
@@ -51,6 +54,8 @@ class NameCardActivity : Activity() {
 
         // 進入名片模式就自動開啟感應
         if (!NfcCard.isServiceEnabled(this)) NfcCard.setServiceEnabled(this, true)
+        // 每次打開名片模式都先回到給客戶的正式版，避免上次切到含 IG 忘了切回來
+        if (savedInstanceState == null) NfcCard.setWithIg(this, false)
 
         val c = this
         fun tv(t: String, size: Float, color: Int = Color.WHITE, bold: Boolean = false) = TextView(c).apply {
@@ -63,6 +68,20 @@ class NameCardActivity : Activity() {
         }
         root.addView(tv("碰一下，或掃 QR Code", 24f, bold = true))
         root.addView(tv("請對方把手機背面，靠在你手機背面中間", 16f, Color.LTGRAY).apply { setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 12)) })
+
+        // 切換：正式版（給客戶，沒有 IG）／含 IG（朋友）
+        fun opt(t: String, ig: Boolean) = tv(t, 16f, bold = true).apply {
+            minHeight = Ui.dp(c, 40); setOnClickListener { NfcCard.setWithIg(c, ig); showUrl() }
+        }
+        optFormal = opt("正式版", false); optIg = opt("含 IG", true)
+        igToggle = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = Ui.rounded(Color.rgb(44, 44, 46), Ui.dpf(c, 12f)); val p = Ui.dp(c, 3); setPadding(p, p, p, p)
+            val lp = { LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
+            addView(optFormal, lp()); addView(optIg, lp())
+        }
+        root.addView(igToggle, LinearLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.78).toInt(),
+            LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = Ui.dp(c, 12) })
 
         val side = (resources.displayMetrics.widthPixels * 0.78).toInt()
         qr = ImageView(c).apply {
@@ -97,9 +116,7 @@ class NameCardActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        val url = NfcCard.url(this)
-        qr.setImageBitmap(Qr.bitmap(url, 600))
-        urlText.text = url.removePrefix("https://")
+        showUrl()
         val nfcOk = NfcCard.nfcOn(this) && NfcCard.hasHce(this)
         nfcWarn.visibility = if (nfcOk) View.GONE else View.VISIBLE
         nfcBtn.visibility = if (NfcCard.adapter(this) != null && !NfcCard.nfcOn(this)) View.VISIBLE else View.GONE
@@ -119,6 +136,20 @@ class NameCardActivity : Activity() {
         super.onPause()
         NfcCard.prefs(this).unregisterOnSharedPreferenceChangeListener(listener)
         try { NfcCard.adapter(this)?.let { CardEmulation.getInstance(it).unsetPreferredService(this) } } catch (_: Exception) {}
+    }
+
+    /** 依目前選的版本更新切換鈕、QR Code 與網址；自訂網址沒有兩種版本，就不顯示切換。 */
+    private fun showUrl() {
+        val canSwitch = NfcCard.meUrl(NfcCard.url(this)) != null
+        igToggle.visibility = if (canSwitch) View.VISIBLE else View.GONE
+        val ig = NfcCard.withIg(this)
+        for ((v, on) in listOf(optFormal to !ig, optIg to ig)) {
+            v.background = if (on) Ui.rounded(Color.WHITE, Ui.dpf(this, 9f)) else null
+            v.setTextColor(if (on) Color.BLACK else Color.LTGRAY)
+        }
+        val url = NfcCard.shareUrl(this)
+        qr.setImageBitmap(Qr.bitmap(url, 600))
+        urlText.text = url.removePrefix("https://") + if (canSwitch) (if (ig) "　含 IG" else "　正式版") else ""
     }
 
     private fun showCount() {

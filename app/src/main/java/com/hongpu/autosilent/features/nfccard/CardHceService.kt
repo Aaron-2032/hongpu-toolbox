@@ -8,7 +8,7 @@ class CardHceService : HostApduService() {
     private var tag: Type4Tag? = null
 
     override fun processCommandApdu(commandApdu: ByteArray, extras: Bundle?): ByteArray {
-        val t = tag ?: Type4Tag(Ndef.uriMessage(NfcCard.url(this))) { NfcCard.recordTap(this) }
+        val t = tag ?: Type4Tag(Ndef.uriMessage(NfcCard.shareUrl(this))) { NfcCard.recordTap(this) }
             .also { tag = it }
         return t.process(commandApdu)
     }

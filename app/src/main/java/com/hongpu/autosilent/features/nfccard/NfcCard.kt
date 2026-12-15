@@ -24,6 +24,21 @@ object NfcCard {
     }
     fun setUrl(c: Context, u: String) = prefs(c).edit().putString(KEY_URL, u).apply()
 
+    // ---- 正式版／含 IG 切換：電子名片主網址是給客戶的正式版（沒有 IG），/me 是有 IG 的版本 ----
+    const val KEY_WITH_IG = "with_ig"
+    fun withIg(c: Context) = prefs(c).getBoolean(KEY_WITH_IG, false)
+    fun setWithIg(c: Context, on: Boolean) = prefs(c).edit().putBoolean(KEY_WITH_IG, on).apply()
+
+    /** 分享網址是預設電子名片時，回傳有 IG 的版本（/me）；自訂網址回傳 null（不能切換）。 */
+    fun meUrl(base: String): String? =
+        if (base.trim().removeSuffix("/").equals(DEFAULT_URL, ignoreCase = true)) "$DEFAULT_URL/me" else null
+
+    /** 實際分享出去的網址（NFC 與 QR Code 都用這個）。 */
+    fun shareUrl(c: Context): String {
+        val base = url(c)
+        return if (withIg(c)) meUrl(base) ?: base else base
+    }
+
     /** 舊預設網址（含結尾斜線、大小寫、http）→ 新預設；自訂網址或未設定則回傳 null（不動）。 */
     fun migratedUrl(saved: String?): String? {
         val n = saved?.trim()?.removeSuffix("/")?.lowercase() ?: return null

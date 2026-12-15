@@ -29,4 +29,13 @@ class NfcCardUrlTest {
         assertNull(NfcCard.migratedUrl("https://example.com"))
         assertNull(NfcCard.migratedUrl("https://entree-tw.com"))
     }
+
+    @Test fun igVersionOnlyForDefaultCard() {
+        assertEquals("https://card.entree-tw.com/me", NfcCard.meUrl(NfcCard.DEFAULT_URL))
+        assertEquals("https://card.entree-tw.com/me", NfcCard.meUrl(" https://card.entree-tw.com/ "))
+        assertEquals("https://card.entree-tw.com/me", NfcCard.meUrl("HTTPS://Card.Entree-TW.com"))
+        assertNull(NfcCard.meUrl("https://example.com"))
+        assertNull(NfcCard.meUrl("https://card.entree-tw.com/me"))   // 已經是 /me 不再疊加
+        assertNull(NfcCard.validate("https://card.entree-tw.com/me"))
+    }
 }
