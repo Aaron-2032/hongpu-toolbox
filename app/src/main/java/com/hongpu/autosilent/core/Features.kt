@@ -41,5 +41,7 @@ object Features {
             MarqueeActivity::class.java) { MarqueeStore.summary(it) },
         Feature(R.drawable.ic_chat, R.color.sys_green, "LINE 抓取", "抓 LINE 客戶訊息與附件，交給 AI 或回傳雲端",
             LineRpaActivity::class.java) { LineRpa.summary(it) },
+        Feature(R.drawable.ic_bank, R.color.sys_indigo, "銀行模式", "銀行 App 說裝置有風險時，一鍵暫停協助工具",
+            com.hongpu.autosilent.features.bankmode.BankModeActivity::class.java) { com.hongpu.autosilent.features.bankmode.BankMode.summary(it) },
     )
 }

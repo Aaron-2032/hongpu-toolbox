@@ -7,4 +7,12 @@
             android:targetPackage="com.hongpu.autosilent"
             android:targetClass="com.hongpu.autosilent.features.nfccard.NameCardActivity" />
     </shortcut>
+    <shortcut android:shortcutId="bankmode" android:enabled="true"
+        android:icon="@drawable/ic_shortcut_bank"
+        android:shortcutShortLabel="@string/shortcut_bankmode"
+        android:shortcutLongLabel="@string/shortcut_bankmode_long">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.hongpu.autosilent"
+            android:targetClass="com.hongpu.autosilent.features.bankmode.BankModeToggleActivity" />
+    </shortcut>
 </shortcuts>

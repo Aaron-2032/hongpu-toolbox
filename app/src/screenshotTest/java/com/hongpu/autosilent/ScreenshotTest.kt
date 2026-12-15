@@ -59,6 +59,7 @@ class ScreenshotTest {
         shoot("nfc$suffix", NfcCardActivity::class.java)
         shoot("marquee$suffix", MarqueeActivity::class.java)
         shoot("linerpa$suffix", com.hongpu.autosilent.features.linerpa.LineRpaActivity::class.java)
+        shoot("bankmode$suffix", com.hongpu.autosilent.features.bankmode.BankModeActivity::class.java)
     }
 
     @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun lineCase() {

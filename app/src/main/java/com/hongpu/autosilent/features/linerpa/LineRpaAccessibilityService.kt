@@ -48,6 +48,15 @@ class LineRpaAccessibilityService : AccessibilityService() {
         }
 
         fun refreshFloat() { instance?.let { s -> s.main.post { s.updateFloat(s.lineInFront()) } } }
+
+        /** 銀行模式：收掉懸浮鈕；[selfDisable] 時請系統關閉這個服務（不需要特殊權限）。 */
+        fun shutdownForBankMode(selfDisable: Boolean) {
+            val s = instance ?: return
+            s.main.post {
+                try { s.main.removeCallbacksAndMessages(null); s.removeFloat() } catch (_: Exception) {}
+                if (selfDisable) try { s.disableSelf() } catch (_: Exception) {}
+            }
+        }
     }
 
     val main = Handler(Looper.getMainLooper())
@@ -192,7 +201,8 @@ class LineRpaAccessibilityService : AccessibilityService() {
     // ---------- 懸浮抓取鈕（無障礙服務專用的浮層，不需要「顯示在其他應用程式上層」權限） ----------
 
     fun updateFloat(lineFront: Boolean) {
-        if (lineFront && LineRpa.floatEnabled(this)) showFloat() else removeFloat()
+        // 銀行模式開啟中：不顯示懸浮鈕
+        if (lineFront && LineRpa.floatEnabled(this) && !com.hongpu.autosilent.features.bankmode.BankMode.isOn(this)) showFloat() else removeFloat()
     }
 
     @SuppressLint("ClickableViewAccessibility")

@@ -1,6 +1,7 @@
 # HANDOFF.md — 技術＋產品交接總覽
 
 > 對象：接手的 Claude Code。日期：2026-12-13，基準版本 v2.17（versionCode 19）。
+> 2026-12-15 補記：v2.18（versionCode 20）新增「銀行模式」（`features/bankmode/`），測試 244 個；見下方 `9。
 > 相關文件：`CLAUDE.md`（快速導覽）、`docs/SEARCH_ALGORITHM_EVAL.md`（搜歌演算法評估）、`docs/MARKET_RESEARCH.md`（市場與政策調查）。
 
 ## 0. 先讀這 5 點
@@ -58,7 +59,7 @@
 
 ## 2. 已知強項
 
-- 全部關鍵邏輯是純 Kotlin、有 230 個 JVM 測試保護，改演算法回歸成本低。
+- 全部關鍵邏輯是純 Kotlin、有 244 個 JVM 測試（v2.18）保護，改演算法回歸成本低。
 - N-best 多候選＋字面／拼音雙軌比對，對「同音錯字」「英文縮寫（u→you）」已有基本韌性。
 - 兩階段搜歌：個人歌庫優先（命中不必走網路），找不到才走全域搜尋，延遲與穩定度佳。
 - 預設「加入待播」而非「立刻切歌」，騎車時誤辨識的代價較低。
@@ -118,7 +119,7 @@
 ### 第 1 週：奠基與決策
 | # | 事項 | 產出／驗收 |
 |---|---|---|
-| 1 | clone、建置、跑 `./gradlew testDebugUnitTest lintDebug` | 230 測試全綠 |
+| 1 | clone、建置、跑 `./gradlew testDebugUnitTest lintDebug` | 244 測試全綠 |
 | 2 | 讀 `SEARCH_ALGORITHM_EVAL.md`，在 JVM 測試加入 `icu4j`（`testImplementation`），讓單元測試用與 Android 相同的 Han-Latin 拼音（取代手刻 `TablePhonetic`） | 同一個字串在 JVM 與手機的拼音一致 |
 | 3 | 建立評測 harness：`app/src/test/.../eval/GoldenEvalTest.kt` 讀 `eval/*.jsonl`，輸出各類別 Top-1／誤觸率／延遲 | 產出 baseline 報告 `eval/reports/baseline.md` |
 | 4 | 手寫 golden v0（約 300 題，含各類別與負樣本）＋ 20 份合成歌庫（資料來源用 MusicBrainz／Wikidata，**不要用 Spotify 內容**） | `eval/golden/v0.jsonl` |
@@ -153,3 +154,13 @@
 - 不要用 Spotify API 回傳的內容（歌名、歌手…）去批次訓練或建構 AI／ML 資料集（政策禁止）；評測歌庫用 MusicBrainz／Wikidata／自行撰寫的資料。
 - 不要在沒有書面確認前，把產品公開宣稱為「Spotify 語音助理」或使用 Spotify 商標。
 - 不要擴充 linerpa 等私人模組。
+
+## 9. v2.18 銀行模式（私人用模組）
+
+- **為什麼**：某企業網銀 App 拒絕執行，訊息為「系統偵測到您目前的登入裝置存在風險」。可能原因：側載 App（小工具箱）的無障礙服務（LINE 抓取）開著、它的懸浮鈕、開發人員選項＋USB 偵錯（當初為了 ADB 授權媒體鍵監聽而開）。
+- **入口**：快速設定磚「銀行模式」、桌面捷徑（長按 App 圖示／設定頁「加到桌面」）、首頁「銀行模式」頁、開啟中的提醒通知（可直接「關閉銀行模式」）。切換都走不公開的 `BankModeToggleActivity`，其他 App 叫不到。
+- **開啟**：收掉懸浮鈕；有 `WRITE_SECURE_SETTINGS` 時從 `ENABLED_ACCESSIBILITY_SERVICES` 移除我們的服務（保留其他服務），沒有就呼叫 `disableSelf()`；有權限且設定「一併關閉 USB 偵錯」（預設開）時關掉 `adb_wifi_enabled`、`ADB_ENABLED`、`DEVELOPMENT_SETTINGS_ENABLED`，只記下「原本開著、被我們關掉」的項目。
+- **關閉**：有權限就把服務加回清單並設 `ACCESSIBILITY_ENABLED=1`、只恢復我們關掉的偵錯設定；沒權限就開協助工具設定頁並提示「請把小工具箱的協助工具打開」。
+- **權限**：`adb shell pm grant com.hongpu.autosilent android.permission.WRITE_SECURE_SETTINGS`（一次性）。ADB 授權的 development 權限存在套件管理員裡，關掉 USB 偵錯／開發人員選項、重開機、更新都不會消失，移除 App 才會；`SET_MEDIA_KEY_LISTENER` 同理。小米／HyperOS 需另開「USB 偵錯（安全性設定）」才能 `pm grant`。
+- **純邏輯與測試**：`BankModeLogic.kt`（`A11yList` 冒號清單編輯、`BankModePlanner` 開關計畫），測試在 `app/src/test/.../bankmode/BankModeTest.kt`。尚未在實機驗證該銀行 App 是否因此放行。
+

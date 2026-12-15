@@ -21,6 +21,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 點左耳三下：攔截耳機「上一首」。此權限需用 ADB 一次性授權（development 等級） -->
     <uses-permission android:name="android.permission.SET_MEDIA_KEY_LISTENER" tools:ignore="ProtectedPermissions" />
+    <!-- 銀行模式（選用）：使用者用 ADB 授權一次後，才能自動開關協助工具與 USB 偵錯 -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -212,6 +214,21 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
+        </service>
+        <!-- 銀行模式：設定頁、切換用透明畫面（不公開，其他 App 叫不到）、快速設定磚 -->
+        <activity android:name=".features.bankmode.BankModeActivity"
+            android:label="銀行模式" android:exported="false" />
+        <activity android:name=".features.bankmode.BankModeToggleActivity"
+            android:exported="false" android:theme="@style/TranslucentTheme"
+            android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity=".bankmode" />
+        <service android:name=".features.bankmode.BankModeTileService"
+            android:label="銀行模式" android:icon="@drawable/ic_bank"
+            android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
         </service>
         <!-- 通知記錄（選用）：只有系統能綁定；App 內開關預設關閉 -->
         <service android:name=".features.linerpa.LineNotificationService"
