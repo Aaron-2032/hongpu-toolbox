@@ -194,8 +194,8 @@ object Spotify {
     }
 
     /** 播放整個歌單／歌手（context_uri）。[offsetPosition]：從第幾首開始（0 起算；已按讚的歌曲不支援，會自動不帶）。 */
-    fun playContext(c: Context, contextUri: String, offsetPosition: Int? = null): Play {
-        val body = PlaybackBodies.context(contextUri, offsetPosition)
+    fun playContext(c: Context, contextUri: String, offsetPosition: Int? = null, offsetUri: String? = null): Play {
+        val body = PlaybackBodies.context(contextUri, offsetPosition, offsetUri)
         val withOffset = body.contains("\"offset\"")
         val (s1, r1) = api(c, "PUT", "/me/player/play", body)
         if (s1 in 200..299) return Play.OK
@@ -206,6 +206,13 @@ object Spotify {
         if (withOffset && playOnAnyDevice(c, PlaybackBodies.context(contextUri, null))) return Play.OK
         return Play.NO_DEVICE
     }
+
+    /** v2.20：最新按讚的那首（已按讚清單最上面那首）的 uri；查不到回 null。 */
+    fun newestLikedTrackUri(c: Context): String? = try {
+        val (s, r) = api(c, "GET", "/me/tracks?limit=1&market=from_token")
+        if (s == 200) org.json.JSONObject(r).optJSONArray("items")?.optJSONObject(0)?.optJSONObject("track")
+            ?.optString("uri")?.takeIf { it.startsWith("spotify:track:") } else null
+    } catch (_: Exception) { null }
 
     // ---------- v2.14：隨機播放、循環、從頭播（都屬於 user-modify-playback-state，不需要重新連結） ----------
 

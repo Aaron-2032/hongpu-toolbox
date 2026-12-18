@@ -540,6 +540,8 @@ class SpotifyVoiceActivity : Activity(), com.hongpu.autosilent.features.voicemsg
             ?: cands.drop(1).asSequence().mapNotNull { NotificationVoiceCommands.parse(it) as? NotifCommand.ReadMessages }.firstOrNull()
         // 是的話先接手暫停音樂，再歸還收音用的焦點，音樂才不會在中間恢復
         if (notif != null) pause()
+        // v2.20：只說「取消」→ 停止收音，音樂繼續播
+        if (notif == null && PlaybackCommands.isCancel(cands.first())) { cancelAndResume(); return }
         releaseAudio() // 先還原音訊，Spotify 播放才會是高音質
         recognizer?.destroy(); recognizer = null
         goBtn.visibility = View.GONE
@@ -591,9 +593,11 @@ class SpotifyVoiceActivity : Activity(), com.hongpu.autosilent.features.voicemsg
                 val badge = if (res.viaAlias) "語音關鍵字命中" else "你的播放清單"
                 val sh = applyShuffle(res.shuffle)
                 val offset = PlaybackBodies.startOffset(res.uri, res.shuffle, res.fromStart, res.trackCount)
-                val extra = modeNote(sh, res.fromStart)
+                // 已按讚的歌曲「從頭播」：從清單最上面（最新按讚）那首開始，不是最早按讚的那首
+                val top = if (PlaybackBodies.needsNewestLiked(res.uri, res.fromStart)) Spotify.newestLikedTrackUri(this) else null
+                val fromTop = res.fromStart && (!PlaybackBodies.isCollection(res.uri) || top != null)
                 ui { setState("正在開始播放…", det = "${res.name}（$badge）") }
-                playContext(res.uri, offset) { val e2 = modeNote(finishShuffle(sh), res.fromStart); ui { success("正在播放", res.name, listOf(badge, e2).filter { it.isNotEmpty() }.joinToString(" · ")) } }
+                playContext(res.uri, offset, top) { val e2 = modeNote(finishShuffle(sh), fromTop); ui { success("正在播放", res.name, listOf(badge, e2).filter { it.isNotEmpty() }.joinToString(" · ")) } }
             }
             is Resolution.LibraryTrack -> {
                 val t = res.track.toTrack()
@@ -722,10 +726,10 @@ class SpotifyVoiceActivity : Activity(), com.hongpu.autosilent.features.voicemsg
         if (fromStart) "從第 1 首開始" else null,
     ).joinToString(" · ")
 
-    private fun playContext(uri: String, offset: Int? = null, ok: () -> Unit) {
-        var result = Spotify.playContext(this, uri, offset)
-        if (result == Spotify.Play.NO_DEVICE) result = wakeSpotifyAndRun(PlaybackBodies.context(uri, offset))
-        if (result == Spotify.Play.NO_DEVICE && offset != null) result = wakeSpotifyAndRun(PlaybackBodies.context(uri, null))
+    private fun playContext(uri: String, offset: Int? = null, offsetUri: String? = null, ok: () -> Unit) {
+        var result = Spotify.playContext(this, uri, offset, offsetUri)
+        if (result == Spotify.Play.NO_DEVICE) result = wakeSpotifyAndRun(PlaybackBodies.context(uri, offset, offsetUri))
+        if (result == Spotify.Play.NO_DEVICE && (offset != null || offsetUri != null)) result = wakeSpotifyAndRun(PlaybackBodies.context(uri, null))
         if (result == Spotify.Play.OK) ok()
         else ui {
             try {
@@ -814,6 +818,18 @@ class SpotifyVoiceActivity : Activity(), com.hongpu.autosilent.features.voicemsg
         recognizer?.cancel()
         releaseAudio()
         finish()
+    }
+
+    /** 說「取消」：放開收音（音樂焦點還回去），再請 Spotify 繼續播，然後關掉畫面。 */
+    private fun cancelAndResume() {
+        done = true
+        try { recognizer?.cancel() } catch (_: Exception) {}
+        recognizer?.destroy(); recognizer = null
+        releaseAudio()
+        goBtn.visibility = View.GONE
+        setState("已取消，繼續播放", Color.rgb(48, 209, 88))
+        if (Spotify.isLinked(this)) thread { try { Spotify.resume(this) } catch (_: Exception) {} }
+        finishSoon(900)
     }
 
     private fun finishSoon(ms: Long) { h.postDelayed({ if (!isFinishing) finish() }, ms) }

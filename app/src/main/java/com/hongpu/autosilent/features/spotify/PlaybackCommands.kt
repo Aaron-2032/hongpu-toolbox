@@ -94,6 +94,14 @@ object PlaybackCommands {
         return t
     }
 
+    /** v2.20：整句只說「取消」→ 停止收音、繼續播放音樂。只認整句，「取消隨機」等指令不受影響。 */
+    private val CANCEL = setOf("取消", "取消收音", "取消點歌", "取消語音", "先取消", "我要取消", "cancel")
+
+    fun isCancel(raw: String): Boolean {
+        val s = LocalIntentParser.normalize(StopWord.strip(raw)).replace(Regex("[\\p{Punct}，。！？、～~…]"), "")
+        return compact(s) in CANCEL
+    }
+
     /** 「已按讚的歌曲」的常見說法（沒設定關鍵字也能用）。 */
     private val LIKED_WORDS = setOf(
         "按讚", "按讚的歌", "按讚的歌曲", "按讚歌曲", "已按讚", "已按讚的歌", "已按讚的歌曲", "按讚清單", "喜歡的歌", "喜歡的歌曲",
@@ -110,11 +118,22 @@ object PlaybackBodies {
     fun isCollection(uri: String) = uri.endsWith(":collection") || uri == "spotify:collection"
     fun isPlaylist(uri: String) = uri.startsWith("spotify:playlist:")
 
-    /** context_uri 播放內容；[offsetPosition] 只對播放清單有效（已按讚的歌曲不支援位置 offset）。 */
-    fun context(uri: String, offsetPosition: Int? = null): String =
-        if (offsetPosition != null && offsetPosition >= 0 && !isCollection(uri))
+    private val TRACK_URI = Regex("^spotify:track:[A-Za-z0-9]+$")
+
+    /**
+     * context_uri 播放內容；[offsetPosition] 只對播放清單有效（已按讚的歌曲不支援位置 offset）。
+     * [offsetUri]：從指定的那首歌開始（v2.20：已按讚的歌曲「從頭播」＝從最新按讚、清單最上面那首開始）；優先於位置。
+     */
+    fun context(uri: String, offsetPosition: Int? = null, offsetUri: String? = null): String = when {
+        offsetUri != null && TRACK_URI.matches(offsetUri) ->
+            "{\"context_uri\":\"$uri\",\"offset\":{\"uri\":\"$offsetUri\"}}"
+        offsetPosition != null && offsetPosition >= 0 && !isCollection(uri) ->
             "{\"context_uri\":\"$uri\",\"offset\":{\"position\":$offsetPosition}}"
-        else "{\"context_uri\":\"$uri\"}"
+        else -> "{\"context_uri\":\"$uri\"}"
+    }
+
+    /** 已按讚的歌曲說「從頭播」時，要先查出最新按讚的那首（清單最上面那首）當起點。 */
+    fun needsNewestLiked(uri: String, fromStart: Boolean) = fromStart && isCollection(uri)
 
     /**
      * 起播位置：從頭 → 0；開隨機且是已知曲目數 > 1 的播放清單 → 隨機位置；否則 null（照 Spotify 預設）。

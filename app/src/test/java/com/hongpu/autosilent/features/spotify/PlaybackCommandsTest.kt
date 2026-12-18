@@ -227,4 +227,33 @@ class PlaybackResolverTest {
         assertTrue(r("稻香") is Resolution.GlobalTrack)
         assertEquals(Resolution.NotInMyPlaylists("爵士"), r("換成爵士歌單"))
     }
+
+    // ---------- v2.20：已按讚「從頭播」從最上面那首開始；「取消」指令 ----------
+
+    @Test fun likedFromTopUsesTrackUriOffset() {
+        val liked = "spotify:user:me:collection"
+        assertEquals("""{"context_uri":"spotify:user:me:collection","offset":{"uri":"spotify:track:abc123"}}""",
+            PlaybackBodies.context(liked, null, "spotify:track:abc123"))
+        // 位置 offset 對已按讚仍然不帶
+        assertEquals("""{"context_uri":"spotify:user:me:collection"}""", PlaybackBodies.context(liked, 0))
+        // 不像歌曲 uri 的值不放進請求
+        assertEquals("""{"context_uri":"spotify:user:me:collection"}""", PlaybackBodies.context(liked, null, "spotify:track:a\"b"))
+        assertEquals("""{"context_uri":"spotify:user:me:collection"}""", PlaybackBodies.context(liked, null, "spotify:album:x1"))
+        assertTrue(PlaybackBodies.needsNewestLiked(liked, fromStart = true))
+        assertFalse(PlaybackBodies.needsNewestLiked(liked, fromStart = false))
+        assertFalse(PlaybackBodies.needsNewestLiked("spotify:playlist:p1", fromStart = true))
+    }
+
+    @Test fun restartLikedStillParsesAsFromStart() {
+        val i = LocalIntentParser.parse("從頭播放按讚")
+        assertTrue(i.toString(), i is VoiceIntent.PlayCollection && i.fromStart)
+    }
+
+    @Test fun cancelWordOnlyWhenWholeSentence() {
+        for (s in listOf("取消", "取消。", " 取消 ", "取消吧", "取消啦", "先取消", "取消收音", "Cancel", "取消 OK")) assertTrue(s, PlaybackCommands.isCancel(s))
+        for (s in listOf("取消隨機", "取消循環", "取消隨機播放", "播放取消", "取消的歌", "")) assertFalse(s, PlaybackCommands.isCancel(s))
+        // 原本的取消隨機／循環指令不受影響
+        assertEquals(VoiceIntent.SetShuffle(false), LocalIntentParser.parse("取消隨機"))
+        assertEquals(VoiceIntent.SetRepeat("off"), LocalIntentParser.parse("取消循環"))
+    }
 }
