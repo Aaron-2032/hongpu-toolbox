@@ -10,14 +10,14 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
 
-/** 快速設定磚「銀行模式」：點一下切換開／關。 */
+/** 快速設定磚「小工具總開關」：亮起＝小工具運作中，暗掉＝已暫停。點一下切換。 */
 class BankModeTileService : TileService() {
     override fun onStartListening() {
         val on = BankMode.isOn(this)
         qsTile?.apply {
-            state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-            label = "銀行模式"
-            if (Build.VERSION.SDK_INT >= 29) subtitle = if (on) "開啟中" else "關閉"
+            state = if (on) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
+            label = "小工具總開關"
+            if (Build.VERSION.SDK_INT >= 29) subtitle = if (on) "已暫停・點此恢復" else "運作中"
             updateTile()
         }
     }
@@ -32,7 +32,7 @@ class BankModeTileService : TileService() {
 }
 
 /**
- * 透明的切換畫面：快速設定磚、桌面捷徑、提醒通知的「關閉銀行模式」都走這裡。
+ * 透明的切換畫面：快速設定磚、桌面捷徑、提醒通知的「恢復小工具」都走這裡。
  * 不對外公開（exported=false）：其他 App 不能叫它開關 USB 偵錯。
  */
 class BankModeToggleActivity : Activity() {
@@ -46,7 +46,7 @@ class BankModeToggleActivity : Activity() {
         val on = BankMode.isOn(this)
         val target = if (intent?.hasExtra(EXTRA_TO) == true) intent.getBooleanExtra(EXTRA_TO, !on) else !on
         val r = when {
-            target == on -> BankMode.Result(if (on) "銀行模式已經是開啟的" else "銀行模式已經是關閉的")
+            target == on -> BankMode.Result(if (on) BankModePlanner.ALREADY_PAUSED else BankModePlanner.ALREADY_RUNNING)
             target -> BankMode.enable(this)
             else -> BankMode.disable(this)
         }

@@ -164,3 +164,13 @@
 - **權限**：`adb shell pm grant com.hongpu.autosilent android.permission.WRITE_SECURE_SETTINGS`（一次性）。ADB 授權的 development 權限存在套件管理員裡，關掉 USB 偵錯／開發人員選項、重開機、更新都不會消失，移除 App 才會；`SET_MEDIA_KEY_LISTENER` 同理。小米／HyperOS 需另開「USB 偵錯（安全性設定）」才能 `pm grant`。
 - **純邏輯與測試**：`BankModeLogic.kt`（`A11yList` 冒號清單編輯、`BankModePlanner` 開關計畫），測試在 `app/src/test/.../bankmode/BankModeTest.kt`。尚未在實機驗證該銀行 App 是否因此放行。
 
+## 10. v2.21 「小工具總開關」與通知清理（2026-12-19）
+
+> 版本說明：需求原寫 v2.19，但筆電端已發佈 v2.19（名片模式）與 v2.20（語音點歌），所以順延為 v2.21（versionCode 23）。測試 250 個。
+
+- **改名與方向**：使用者看得到的「銀行模式」全部改成「小工具總開關」（首頁、設定頁、快速設定磚、桌面捷徑、通知、Toast）。總開關「開啟」（預設）＝小工具正常運作；「關閉」＝已暫停（協助工具、懸浮鈕，已授權時連 USB 偵錯／無線偵錯）。內部套件、類別、SharedPreferences `bankmode` 的 `on`（＝已暫停）不變，升級平滑；已固定在桌面的舊捷徑圖示名稱可能仍顯示舊字，重新加入即可。
+- **開發人員選項**：不再寫 `DEVELOPMENT_SETTINGS_ENABLED`（Android 15 實機：關得掉、開不回來）。舊版若曾關掉它，暫停狀態的頁面上會提示使用者自己開回來。
+- **開發人員選項／USB 偵錯列**：開發人員選項關著時不開 `ACTION_APPLICATION_DEVELOPMENT_SETTINGS`（三星會跳英文「Turn on Developer options first.」），改顯示中文提示。
+- **自動靜音**：不再發任何通知；舊頻道 `silence_events`（通知 id 1）在開 App、更新後清除。自動靜音靠鬧鐘廣播，沒有前景服務，靜音／恢復邏輯不變。
+- **點左耳三下**：移除前景服務「耳機三連點語音切歌待命中」通知與頻道 `mediakey_idle`。媒體鍵監聽改掛在系統綁定的 `LineNotificationService`（`onListenerConnected` 註冊，`MediaKeyHost`），不需要通知。**代價：必須開啟「通知讀取權限」**，沒開時狀態顯示「請開啟通知讀取權限」。舊的 `MediaKeyInterceptService` 保留為空殼，只為停掉升級前還在跑的舊服務。尚未實機驗證。
+

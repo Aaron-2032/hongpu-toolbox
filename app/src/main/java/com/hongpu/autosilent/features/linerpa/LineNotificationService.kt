@@ -16,9 +16,21 @@ import java.util.Locale
  * 1. 騎車語音讀訊與回覆：IG／LINE／Messenger…（設定頁勾選的 App）近期通知暫存在手機，最多 30 則；
  *    回覆只在使用者語音確認「送出」後，才透過通知本身的官方回覆動作送出。
  * 2. LINE 新訊息通知記錄（選用，預設關閉）：只處理 jp.naver.line.android，依白名單篩選、去重複後存進本地記錄庫。
+ * 3. 點左耳三下：媒體鍵監聽掛在這個系統常駐的服務上（v2.21 起不再用前景服務，也就沒有「待命中」通知）。
  * 不會點開或清除通知。
  */
 class LineNotificationService : NotificationListenerService() {
+    /** 系統綁定（開機、更新後也會自動綁回來）：點左耳三下的媒體鍵監聽掛在這裡，不需要前景服務與通知。 */
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        try { com.hongpu.autosilent.features.spotify.MediaKeyHost.onListenerConnected(this) } catch (_: Exception) {}
+    }
+
+    override fun onListenerDisconnected() {
+        try { com.hongpu.autosilent.features.spotify.MediaKeyHost.onListenerDisconnected(this) } catch (_: Exception) {}
+        super.onListenerDisconnected()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
         // 騎車語音讀訊與回覆：IG／LINE／Messenger…近期通知（只存在手機），與 LINE 抓取開關無關

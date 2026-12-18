@@ -13,7 +13,7 @@ import android.widget.TextView
 import com.hongpu.autosilent.R
 import com.hongpu.autosilent.core.Ui
 
-/** 銀行模式設定頁：一鍵開關、權限狀態、ADB 授權指令、加到桌面。 */
+/** 「小工具總開關」設定頁：一鍵開關、權限狀態、ADB 授權指令、加到桌面。 */
 class BankModeActivity : Activity() {
     private lateinit var mainSw: Switch
     private lateinit var mainRow: Ui.Row
@@ -28,11 +28,11 @@ class BankModeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val c = this
-        val col = Ui.page(this, "銀行模式", subtitle = "銀行 App 說「裝置存在風險」時，一鍵暫停小工具箱的協助工具")
+        val col = Ui.page(this, "小工具總開關", subtitle = "銀行、支付等 App 提示「裝置存在風險」時，一鍵暫停小工具箱的協助工具與 USB 偵錯")
 
-        val g1 = Ui.group(c, col, null, "開啟：關掉小工具箱的協助工具（LINE 抓取）與懸浮鈕，已授權時可一併關閉 USB 偵錯。關閉：全部恢復原狀。也可以從快速設定磚「銀行模式」或桌面捷徑切換。")
+        val g1 = Ui.group(c, col, null, "【開啟】（平常）：小工具正常運作，協助工具和懸浮鈕開著。\n【關閉（暫停中）】：要開銀行、支付等會擋的 App 前，切成關閉 → 暫停小工具箱的協助工具和懸浮鈕；已授權時也會關閉 USB 偵錯。\n用完再切回「開啟」，就會自動恢復。\n快速設定磚「小工具總開關」或桌面捷徑也可以一鍵切換。")
         mainSw = Ui.switch(c) { on -> apply(on) }
-        mainRow = Ui.row(c, R.drawable.ic_bank, Ui.indigo(c), "銀行模式", null, mainSw)
+        mainRow = Ui.row(c, R.drawable.ic_bank, Ui.indigo(c), "小工具總開關", null, mainSw)
         g1.add(mainRow.view)
 
         val g2 = Ui.group(c, col, "目前狀態", null)
@@ -43,10 +43,10 @@ class BankModeActivity : Activity() {
         adbPill = Ui.pill(c)
         g2.add(Ui.row(c, R.drawable.ic_link, Ui.orange(c), "USB 偵錯", null, adbPill, chevron = true) { openDev() }.view)
         devPill = Ui.pill(c)
-        g2.add(Ui.row(c, R.drawable.ic_apps, Ui.gray(c), "開發人員選項", null, devPill, chevron = true) { openDev() }.view)
+        g2.add(Ui.row(c, R.drawable.ic_apps, Ui.gray(c), "開發人員選項", "不會被動到；平常建議保持關閉，不影響小工具箱或耳機功能", devPill, chevron = true) { openDev() }.view)
 
         val g3 = Ui.group(c, col, "全自動（選用，需要電腦執行一次）",
-            "授權後，關閉銀行模式時會自動把協助工具與 USB 偵錯開回來，不用自己進設定。授權只要做一次，關掉 USB 偵錯、重開機、更新 App 都還在（移除 App 才會失效）；之前的耳機點三下（媒體鍵監聽）授權也一樣不受影響。")
+            "授權後，暫停時會自動關閉協助工具和 USB 偵錯，切回開啟時自動恢復，不用自己進設定。授權只要做一次，關掉 USB 偵錯、重開機、更新 App 都還在（移除 App 才會失效）；之前的耳機點三下（媒體鍵監聽）授權也一樣不受影響。")
         permPill = Ui.pill(c)
         permRow = Ui.row(c, R.drawable.ic_lock, Ui.indigo(c), "修改系統設定權限", "WRITE_SECURE_SETTINGS", permPill)
         g3.add(permRow.view)
@@ -56,17 +56,18 @@ class BankModeActivity : Activity() {
         }.view)
         g3.add(Ui.padded(c, Ui.text(c, BankMode.ADB_GRANT, 13f, Ui.label2(c)).apply { setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE }), Ui.dp(c, 16))
         debugSw = Ui.switch(c) { on -> BankMode.setAlsoTurnOffDebug(c, on) }
-        debugRow = Ui.row(c, R.drawable.ic_link, Ui.orange(c), "開啟時一併關閉 USB 偵錯", "連同開發人員選項；關閉銀行模式時再開回來", debugSw)
+        debugRow = Ui.row(c, R.drawable.ic_link, Ui.orange(c), "暫停時一併關閉 USB 偵錯", "切回開啟時會自動恢復；開發人員選項不會動", debugSw)
         g3.add(debugRow.view)
 
-        val g4 = Ui.group(c, col, "捷徑", "快速設定：下拉狀態列 → 編輯（鉛筆）→ 把「銀行模式」拖進來。桌面：長按小工具箱圖示也能看到「銀行模式」。")
+        val g4 = Ui.group(c, col, "捷徑", "快速設定：下拉狀態列 → 編輯（鉛筆）→ 把「小工具總開關」拖進來（亮起＝運作中，暗掉＝已暫停）。桌面：長按小工具箱圖示也能看到「小工具總開關」。")
         g4.add(Ui.actionRow(c, "加到桌面", Ui.blue(c), R.drawable.ic_plus) { pinShortcut() }.view)
     }
 
     override fun onResume() { super.onResume(); refresh() }
 
     private fun apply(on: Boolean) {
-        val r = if (on) BankMode.enable(this) else BankMode.disable(this)
+        // 開關方向：總開關「開啟」＝小工具運作中；「關閉」＝暫停
+        val r = if (on) BankMode.disable(this) else BankMode.enable(this)
         Ui.toast(this, r.message)
         r.openSettings?.let { try { startActivity(it) } catch (_: Exception) {} }
         // 協助工具關閉需要一點時間
@@ -74,20 +75,26 @@ class BankModeActivity : Activity() {
         refresh()
     }
 
-    private fun openDev() { try { startActivity(BankMode.devSettingsIntent()) } catch (_: Exception) { Ui.toast(this, "找不到開發人員選項") } }
+    private fun openDev() {
+        // 開發人員選項關著時，三星會跳英文「Turn on Developer options first.」：改用中文說明
+        if (!BankModePlanner.canOpenDevSettings(BankMode.devOn(this))) { Ui.toast(this, BankModePlanner.DEV_OFF_HINT); return }
+        try { startActivity(BankMode.devSettingsIntent()) } catch (_: Exception) { Ui.toast(this, BankModePlanner.DEV_OFF_HINT) }
+    }
 
     private fun refresh() {
         val c = this
-        val on = BankMode.isOn(c)
-        Ui.setChecked(mainSw, on)
-        Ui.setSubtitle(mainRow, if (on) "開啟中・用完銀行 App 記得關閉" else "關閉")
+        val paused = BankMode.isOn(c)
+        Ui.setChecked(mainSw, !paused)
+        Ui.setSubtitle(mainRow, if (paused) "已暫停：現在可以開銀行、支付等 App。用完後切回開啟，原本功能會恢復" else "開啟：小工具正常運作中。要用銀行、支付等 App 前切成關閉")
+        if (paused && BankMode.legacyDevOff(c) && !BankMode.devOn(c))
+            Ui.setSubtitle(mainRow, "已暫停。舊版曾關閉開發人員選項，需要時請自己開回來：" + BankModePlanner.DEV_OFF_HINT.substringAfter("如需開啟，"))
         val st = BankMode.state(c)
         val a = st.a11yEnabled || st.a11yRunning
-        Ui.setPill(a11yPill, if (a) "開啟" else "關閉", if (a) (if (on) Ui.red(c) else Ui.green(c)) else Ui.gray(c))
+        Ui.setPill(a11yPill, if (a) "開啟" else "關閉", if (a) (if (paused) Ui.red(c) else Ui.green(c)) else Ui.gray(c))
         Ui.setPill(adbPill, if (st.adbOn) "開啟" else "關閉", if (st.adbOn) Ui.orange(c) else Ui.gray(c))
         Ui.setPill(devPill, if (st.devOptionsOn) "開啟" else "關閉", if (st.devOptionsOn) Ui.orange(c) else Ui.gray(c))
         Ui.setPill(permPill, if (st.canWriteSecure) "已授權" else "未授權", if (st.canWriteSecure) Ui.green(c) else Ui.orange(c))
-        Ui.setSubtitle(permRow, if (st.canWriteSecure) "可自動關閉／恢復協助工具與 USB 偵錯" else "未授權：關閉銀行模式時要自己打開協助工具")
+        Ui.setSubtitle(permRow, if (st.canWriteSecure) "已授權：暫停時自動關閉、恢復時自動打開協助工具和 USB 偵錯" else "未授權：切回開啟時，要自己把小工具箱的協助工具打開")
         Ui.setChecked(debugSw, BankMode.alsoTurnOffDebug(c))
         debugSw.isEnabled = st.canWriteSecure
         debugRow.view.alpha = if (st.canWriteSecure) 1f else 0.45f

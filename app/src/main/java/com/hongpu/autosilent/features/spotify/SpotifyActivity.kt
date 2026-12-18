@@ -84,7 +84,8 @@ class SpotifyActivity : Activity() {
             "設定步驟：\n" +
                 "1. 小米耳機 App →「耳機操作」，把左耳「點三下」設成「上一首（Previous song）」\n" +
                 "2. 開啟「顯示在其他應用程式上層」，並用電腦執行一次上面的 ADB 授權指令（也可用 Shizuku 授權）\n" +
-                "3. 打開上面的開關\n" +
+                "3. 開啟「通知讀取權限」（下方「騎車語音讀訊與回覆」那一列，和 LINE 抓取共用）\n" +
+                "4. 打開上面的開關\n" +
                 "只在連著藍牙耳機時攔截「上一首」，其他按鍵照常給 Spotify；長按語音助理也照樣能用。")
         tapSwitch = Ui.switch(c) { on -> onTapToggle(on) }
         gt.add(Ui.row(c, R.drawable.ic_touch, Ui.pink(c), "點左耳三下開始點歌", null, tapSwitch).view)
@@ -280,6 +281,7 @@ class SpotifyActivity : Activity() {
             !on -> { Ui.setPill(svcPill, "未啟動", Ui.gray(c)); Ui.setSubtitle(svcRow, null) }
             st == "running" -> { Ui.setPill(svcPill, "待命中", Ui.green(c)); Ui.setSubtitle(svcRow, "點三下沒反應時，看下方「最近攔截」有沒有變") }
             st.startsWith("error:") -> { Ui.setPill(svcPill, "失敗", Ui.red(c)); Ui.setSubtitle(svcRow, st.removePrefix("error:"), Ui.red(c)) }
+            st == "waiting" -> { Ui.setPill(svcPill, "準備中", Ui.orange(c)); Ui.setSubtitle(svcRow, "等系統連上通知讀取服務，稍等一下再看") }
             else -> { Ui.setPill(svcPill, "未啟動", Ui.gray(c)); Ui.setSubtitle(svcRow, null) }
         }
         Ui.setSubtitle(lastRow, MediaKey.lastText(c))

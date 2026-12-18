@@ -1,7 +1,7 @@
 # CLAUDE.md — 給 Claude Code 的專案說明
 
 > 一打開 repo 先讀這份，再依需求讀 `HANDOFF.md`、`docs/SEARCH_ALGORITHM_EVAL.md`、`docs/MARKET_RESEARCH.md`。
-> 文件日期：2026-12-13（以 v2.17 為基準）；2026-12-15 補記 v2.18「銀行模式」。
+> 文件日期：2026-12-13（以 v2.17 為基準）；2026-12-15 補記 v2.18「銀行模式」；2026-12-19 補記：改名為「小工具總開關」並反轉開關方向（v2.21）。
 
 ## 1. 這個專案是什麼
 
@@ -17,8 +17,8 @@
 
 ## 2. 目前版本與規模
 
-- 版本：**v2.18**（`versionCode=20`，見 `version.properties`）
-- 單元測試：**244 個**，全部在 JVM 跑（不需要手機／模擬器）
+- 版本：**v2.21**（`versionCode=23`，見 `version.properties`）
+- 單元測試：**250 個**，全部在 JVM 跑（不需要手機／模擬器）
 - 語言：Kotlin；minSdk／targetSdk 以 `app/build.gradle.kts` 為準
 - 介面文字、註解、commit 訊息一律**繁體中文**
 
@@ -33,7 +33,7 @@
 | `autosilent` | `features/autosilent/` | 藍牙／時段自動靜音 | 與駕駛無關 |
 | `nfccard` | `features/nfccard/` | NFC 名片（HCE 模擬） | 與駕駛無關 |
 | `marquee` | `features/marquee/` | 跑馬燈小工具／浮動視窗 | 與駕駛無關 |
-| `bankmode` | `features/bankmode/` | v2.18「銀行模式」：快速設定磚／桌面捷徑／首頁一鍵暫停 LINE 抓取的無障礙服務（與懸浮鈕），已用 ADB 授權 `WRITE_SECURE_SETTINGS` 時可一併關閉並自動恢復 USB 偵錯／開發人員選項；為了讓銀行 App 不再報「裝置存在風險」 | 私人用，與駕駛無關；隨 linerpa 一起拆出 |
+| `bankmode` | `features/bankmode/` | 「小工具總開關」（v2.18 叫「銀行模式」）：快速設定磚／桌面捷徑／首頁一鍵暫停 LINE 抓取的無障礙服務（與懸浮鈕），已用 ADB 授權 `WRITE_SECURE_SETTINGS` 時可一併關閉並自動恢復 USB 偵錯／無線偵錯（不動開發人員選項）。總開關「開啟」＝小工具正常運作，「關閉」＝暫停；使用者看得到的文字一律不出現「銀行模式」；為了讓銀行 App 不再報「裝置存在風險」 | 私人用，與駕駛無關；隨 linerpa 一起拆出 |
 | `update` | `update/` | 讀 GitHub Release 的 `version.json` 一鍵更新 | 私人散佈用；上架 Play 後要移除 |
 
 ### Spotify 模組關鍵檔案（細節見 HANDOFF.md）
@@ -44,7 +44,7 @@
 
 ```bash
 # 需要 JDK 17 與 Android SDK（local.properties 不入版控，自行建立 sdk.dir）
-./gradlew testDebugUnitTest lintDebug      # 目前 244 個測試，必須全綠
+./gradlew testDebugUnitTest lintDebug      # 目前 250 個測試，必須全綠
 ./gradlew assembleDebug                    # 產生 debug APK
 ```
 

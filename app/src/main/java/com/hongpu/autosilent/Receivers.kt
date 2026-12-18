@@ -24,6 +24,9 @@ class BootReceiver : BroadcastReceiver() {
         // 只處理系統事件；即使其他 App 送來，也只會「依現有設定重新排程」，不會改鈴聲
         if (intent.action !in allowed) return
         try { AutoSilent.scheduleAll(context) } catch (_: Exception) {}
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            try { AutoSilent.removeOldNotifications(context) } catch (_: Exception) {}
+        }
         // 夜間提醒（桌面跑馬燈）：重新排下一次
         try { com.hongpu.autosilent.features.marquee.Nudge.schedule(context) } catch (_: Exception) {}
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {

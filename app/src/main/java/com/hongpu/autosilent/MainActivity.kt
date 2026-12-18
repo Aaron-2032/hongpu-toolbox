@@ -29,7 +29,10 @@ class MainActivity : Activity() {
         super.onResume()
         renderFeatures()
         updateCard.onResume()
+        // v2.19：自動靜音不再發通知，清掉舊版留下的通知與頻道
+        com.hongpu.autosilent.features.autosilent.AutoSilent.removeOldNotifications(this)
         try { com.hongpu.autosilent.features.spotify.MediaKey.ensureRunning(this) } catch (_: Exception) {}
+        try { com.hongpu.autosilent.features.spotify.MediaKey.removeOldIdleNotification(this) } catch (_: Exception) {}
         try { com.hongpu.autosilent.features.nfccard.NfcCard.migrate(this) } catch (_: Exception) {}
         com.hongpu.autosilent.features.spotify.SpotifyVoiceActivity.restoreMusicIfLeftMuted(this)
         // 桌面跑馬燈：服務被系統收掉時，開 App 就接回來

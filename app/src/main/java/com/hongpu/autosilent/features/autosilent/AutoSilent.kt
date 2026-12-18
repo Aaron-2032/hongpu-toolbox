@@ -1,17 +1,13 @@
 package com.hongpu.autosilent.features.autosilent
 
 import android.app.AlarmManager
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import com.hongpu.autosilent.AlarmReceiver
-import com.hongpu.autosilent.MainActivity
-import com.hongpu.autosilent.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -57,7 +53,8 @@ object AutoSilent {
     private val LOCK = Any()
     private const val REQ_SILENT = 2300
     private const val REQ_RING = 800
-    private const val CHANNEL = "silence_events"
+    /** v2.19 以前「自動靜音紀錄」通知用的頻道；現在不再發通知，啟動時刪掉舊頻道，免得留在系統通知設定裡。 */
+    private const val OLD_CHANNEL = "silence_events"
 
     // ---------- 鈴聲控制（不使用勿擾模式） ----------
 
@@ -175,9 +172,8 @@ object AutoSilent {
                     AutoSilentPrefs.saveQuiet(c, d.state)
                     if (d.ringer == RingerAction.NORMAL) {
                         record(c, "靜音時間到，但藍牙耳機已連線，維持響鈴（斷線後自動靜音）")
-                        notify(c, "靜音時間到", "藍牙耳機連線中，維持響鈴；耳機斷線後自動靜音")
                         goNormal(c)
-                    } else notify(c, "已自動靜音", goSilent(c))
+                    } else goSilent(c)
                 }
                 ACTION_RING -> synchronized(LOCK) {
                     val d = QuietPolicy.onRingAlarm(
@@ -187,7 +183,7 @@ object AutoSilent {
                         restoreEnabled = AutoSilentPrefs.restoreEnabled(c),
                     )
                     AutoSilentPrefs.saveQuiet(c, d.state)
-                    if (d.ringer == RingerAction.NORMAL) notify(c, "已恢復響鈴", goNormal(c))
+                    if (d.ringer == RingerAction.NORMAL) goNormal(c)
                 }
             }
         }
@@ -229,8 +225,8 @@ object AutoSilent {
             ringerNormal = currentRinger(c) == AudioManager.RINGER_MODE_NORMAL)
         AutoSilentPrefs.saveQuiet(c, d.state)
         when (d.ringer) {
-            RingerAction.NORMAL -> notify(c, "藍牙耳機連線中", goNormal(c))
-            RingerAction.SILENT -> notify(c, "藍牙耳機已斷線", goSilent(c))
+            RingerAction.NORMAL -> goNormal(c)
+            RingerAction.SILENT -> goSilent(c)
             RingerAction.KEEP -> {}
         }
     }
@@ -244,19 +240,12 @@ object AutoSilent {
         catch (_: SecurityException) {}
     }
 
-    private fun notify(c: Context, title: String, text: String) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
-        val nm = c.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "自動靜音紀錄", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(
-            c, 0, Intent(c, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val n = android.app.Notification.Builder(c, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notif).setContentTitle(title).setContentText(text)
-            .setContentIntent(open).setAutoCancel(true).build()
-        try { nm.notify(1, n) } catch (_: SecurityException) {}
+    /** 清掉舊版留下的通知與通知頻道（可以重複呼叫）。 */
+    fun removeOldNotifications(c: Context) {
+        try {
+            val nm = c.getSystemService(NotificationManager::class.java) ?: return
+            nm.cancel(1)
+            if (nm.getNotificationChannel(OLD_CHANNEL) != null) nm.deleteNotificationChannel(OLD_CHANNEL)
+        } catch (_: Exception) {}
     }
 }
