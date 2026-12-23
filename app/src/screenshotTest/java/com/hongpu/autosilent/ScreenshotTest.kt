@@ -136,4 +136,33 @@ class ScreenshotTest {
             File(out, "$n.png").outputStream().use { out2.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun themes() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences("auto_silent", 0).edit().putBoolean("enabled", true).commit()
+
+        com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.APPLE)
+        shoot("home_apple", MainActivity::class.java)
+
+        com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.SWISS)
+        shoot("home_swiss", MainActivity::class.java)
+        shoot("bankmode_swiss", com.hongpu.autosilent.features.bankmode.BankModeActivity::class.java)
+        shoot("autosilent_swiss", AutoSilentActivity::class.java)
+        shoot("spotify_swiss", SpotifyActivity::class.java)
+
+        com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.BRUTAL)
+        shoot("home_brutal", MainActivity::class.java)
+        shoot("bankmode_brutal", com.hongpu.autosilent.features.bankmode.BankModeActivity::class.java)
+        shoot("autosilent_brutal", AutoSilentActivity::class.java)
+        shoot("spotify_brutal", SpotifyActivity::class.java)
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-night-xxhdpi") fun themesSystemNight() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences("auto_silent", 0).edit().putBoolean("enabled", true).commit()
+        com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.SWISS)
+        shoot("home_swiss_night", MainActivity::class.java)
+        com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.BRUTAL)
+        shoot("home_brutal_night", MainActivity::class.java)
+    }
 }

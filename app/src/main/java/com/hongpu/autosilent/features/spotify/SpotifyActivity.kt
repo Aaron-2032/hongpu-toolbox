@@ -328,7 +328,7 @@ class SpotifyActivity : Activity() {
         col.addView(plHeader)
         plBox = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.rounded(Ui.c(c, R.color.surface), Ui.dpf(c, 14f)); clipToOutline = true
+            background = Ui.cardBg(c); clipToOutline = true
         }
         col.addView(plBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         col.addView(Ui.text(c, "開關＝納入優先搜歌（下次同步後生效）。點清單名稱可設定語音關鍵字，用逗號分隔，例如「2026, 年度」，之後說「播放 2026」就會直接播這個清單。", 13f, Ui.label2(c))
@@ -354,8 +354,7 @@ class SpotifyActivity : Activity() {
         plBox.removeAllViews()
         plBox.visibility = if (lib.playlists.isEmpty()) View.GONE else View.VISIBLE
         lib.playlists.forEachIndexed { i, p ->
-            if (i > 0) plBox.addView(View(c).apply { setBackgroundColor(Ui.c(c, R.color.separator)) },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxOf(1, Ui.dp(c, 1) / 2)).apply { marginStart = Ui.dp(c, 16) })
+            if (i > 0) plBox.addView(Ui.divider(c, Ui.dp(c, 16)))
             val sw = Ui.switch(c) { on ->
                 LibraryStore.update(c) { cur -> cur.copy(playlists = cur.playlists.map { if (it.id == p.id) it.copy(prioritySearch = on) else it }) }
                 Ui.toast(c, if (on) "「${p.name}」已納入優先搜歌，下次同步後生效" else "「${p.name}」已移出優先搜歌，下次同步後生效")

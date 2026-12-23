@@ -156,8 +156,7 @@ class LineRpaActivity : Activity() {
         val now = System.currentTimeMillis()
         if (cases.isEmpty()) { listHost.addView(Ui.row(c, null, 0, "還沒有紀錄", "到 LINE 聊天室抓取一次就會出現在這裡").view); return }
         cases.take(30).forEachIndexed { i, cs ->
-            if (i > 0) listHost.addView(android.view.View(c).apply { setBackgroundColor(getColor(R.color.separator)) },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxOf(1, Ui.dp(c, 1) / 2)).apply { marginStart = Ui.dp(c, 58) })
+            if (i > 0) listHost.addView(Ui.divider(c, Ui.dp(c, 58)))
             val icon = when (cs.source) { CaseSource.RPA -> R.drawable.ic_text; CaseSource.NOTIFICATION -> R.drawable.ic_bell; CaseSource.SHARE -> R.drawable.ic_download }
             val tint = when (cs.upload) { UploadState.OK -> Ui.green(c); UploadState.FAILED -> Ui.red(c); else -> Ui.blue(c) }
             listHost.addView(Ui.row(c, icon, tint, cs.chat.ifEmpty { "LINE 對話" }, CaseFormat.summary(cs, now), chevron = true) {

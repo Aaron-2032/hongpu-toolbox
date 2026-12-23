@@ -102,7 +102,7 @@ object MqUi {
             d.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL; setColor(col)
                 if ((col or 0xFF000000.toInt()) == (sel or 0xFF000000.toInt())) setStroke(Ui.dp(c, 3), Ui.blue(c))
-                else setStroke(Ui.dp(c, 1), c.getColor(R.color.separator))
+                else setStroke(Ui.dp(c, 1), Ui.separator(c))
             }
         }
         ColorHex.PRESETS.chunked(8).forEach { rowColors ->

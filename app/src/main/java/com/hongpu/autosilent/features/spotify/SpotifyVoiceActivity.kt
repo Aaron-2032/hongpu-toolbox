@@ -34,6 +34,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.hongpu.autosilent.R
+import com.hongpu.autosilent.core.AppTheme
+import com.hongpu.autosilent.core.AppThemeLogic
+import com.hongpu.autosilent.core.ThemePrefs
+import com.hongpu.autosilent.core.Ui
 import com.hongpu.autosilent.features.voicemsg.ConfirmReply
 import com.hongpu.autosilent.features.voicemsg.NotifApp
 import com.hongpu.autosilent.features.voicemsg.NotifCommand
@@ -138,42 +142,82 @@ class SpotifyVoiceActivity : Activity(), com.hongpu.autosilent.features.voicemsg
         if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
     }
 
+    private var uiTheme: AppTheme = AppTheme.APPLE
+
     private fun buildUi() {
+        uiTheme = ThemePrefs.get(this)
+        if (uiTheme != AppTheme.APPLE) Ui.applyWindowStyle(this)
+        val fg = when (uiTheme) {
+            AppTheme.APPLE -> Color.WHITE
+            AppTheme.SWISS -> AppThemeLogic.SWISS_INK
+            AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+        }
+        val fg2 = when (uiTheme) {
+            AppTheme.APPLE -> Color.argb(153, 235, 235, 245)
+            AppTheme.SWISS -> AppThemeLogic.SWISS_INK_2
+            AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK_2
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(Color.BLACK); setPadding(dp(24), dp(56), dp(24), dp(32))
+            setPadding(dp(24), dp(56), dp(24), dp(32))
+            when (uiTheme) {
+                AppTheme.APPLE -> setBackgroundColor(Color.BLACK)
+                AppTheme.SWISS -> setBackgroundColor(AppThemeLogic.SWISS_BG)
+                AppTheme.BRUTAL -> background = Ui.brutalDotBg(context)
+            }
         }
         micRing = FrameLayout(this).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(10, 132, 255)) }
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_mic); setColorFilter(Color.WHITE) },
-                FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
+            background = when (uiTheme) {
+                AppTheme.APPLE -> GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(10, 132, 255)) }
+                AppTheme.SWISS -> Ui.swissBox(context, AppThemeLogic.SWISS_RED, borderDp = 2f)
+                AppTheme.BRUTAL -> Ui.brutalBox(context, AppThemeLogic.BRUTAL_LIME, borderDp = 2.5f, shadowDp = 5f)
+            }
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_mic)
+                setColorFilter(if (uiTheme == AppTheme.BRUTAL) AppThemeLogic.BRUTAL_INK else Color.WHITE)
+            }, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
         }
         root.addView(micRing, LinearLayout.LayoutParams(dp(120), dp(120)).apply { topMargin = dp(24) })
-        status = tv("準備中…", 30f, Color.WHITE, true).apply { setPadding(0, dp(36), 0, dp(10)) }
+        status = tv("準備中…", 30f, fg, true).apply { setPadding(0, dp(36), 0, dp(10)) }
         root.addView(status)
-        heard = tv("", 24f, Color.rgb(235, 235, 245)).apply { setPadding(0, dp(6), 0, dp(6)) }
+        heard = tv("", 24f, if (uiTheme == AppTheme.APPLE) Color.rgb(235, 235, 245) else fg).apply { setPadding(0, dp(6), 0, dp(6)) }
         root.addView(heard)
-        detail = tv("", 17f, Color.argb(153, 235, 235, 245))
+        detail = tv("", 17f, fg2)
         root.addView(detail)
         root.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
-        goBtn = bigButton("說完了，立即執行", Color.rgb(48, 209, 88), Color.BLACK) { executeNow() }.apply { visibility = View.GONE }
+        goBtn = bigButton("說完了，立即執行", Color.rgb(48, 209, 88), Color.BLACK, primary = true) { executeNow() }.apply { visibility = View.GONE }
         root.addView(goBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(72)).apply { bottomMargin = dp(12) })
-        sendBtn = bigButton("送出", Color.rgb(48, 209, 88), Color.BLACK) { decideReply(ConfirmReply.Decision.SEND) }.apply { visibility = View.GONE }
+        sendBtn = bigButton("送出", Color.rgb(48, 209, 88), Color.BLACK, primary = true) { decideReply(ConfirmReply.Decision.SEND) }.apply { visibility = View.GONE }
         root.addView(sendBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(72)).apply { bottomMargin = dp(12) })
-        retryBtn = bigButton("重說一次", Color.rgb(10, 132, 255), Color.WHITE) { restart() }
+        retryBtn = bigButton("重說一次", Color.rgb(10, 132, 255), Color.WHITE, primary = true) { restart() }
         root.addView(retryBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(64)))
-        root.addView(bigButton("取消", Color.rgb(44, 44, 46), Color.WHITE) { cancelAll() },
+        root.addView(bigButton("取消", Color.rgb(44, 44, 46), Color.WHITE, primary = false) { cancelAll() },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(64)).apply { topMargin = dp(12) })
         setContentView(root)
     }
 
-    private fun bigButton(s: String, bg: Int, fg: Int, onClick: () -> Unit) = tv(s, 20f, fg, true).apply {
-        background = GradientDrawable().apply { setColor(bg); cornerRadius = dp(16).toFloat() }
+    private fun bigButton(s: String, bg: Int, fg: Int, primary: Boolean, onClick: () -> Unit) = tv(s, 20f, when (uiTheme) {
+        AppTheme.APPLE -> fg
+        AppTheme.SWISS -> if (primary) AppThemeLogic.SWISS_BG else AppThemeLogic.SWISS_INK
+        AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+    }, true).apply {
+        background = when (uiTheme) {
+            AppTheme.APPLE -> GradientDrawable().apply { setColor(bg); cornerRadius = dp(16).toFloat() }
+            AppTheme.SWISS -> Ui.swissBox(context, if (primary) AppThemeLogic.SWISS_INK else AppThemeLogic.SWISS_BG, borderDp = 2f)
+            AppTheme.BRUTAL -> Ui.brutalBox(context, if (primary) AppThemeLogic.BRUTAL_LIME else AppThemeLogic.BRUTAL_BG, borderDp = 2.5f, shadowDp = 4f)
+        }
         setOnClickListener { onClick() }
     }
 
     private fun setState(s: String, color: Int = Color.WHITE, heardText: String? = null, det: String = "") {
-        status.text = s; status.setTextColor(color)
+        val resolved = when {
+            uiTheme == AppTheme.APPLE -> color
+            color == Color.WHITE -> if (uiTheme == AppTheme.SWISS) AppThemeLogic.SWISS_INK else AppThemeLogic.BRUTAL_INK
+            color == Color.rgb(48, 209, 88) -> if (uiTheme == AppTheme.SWISS) AppThemeLogic.SWISS_INK else AppThemeLogic.BRUTAL_INK
+            color == Color.rgb(255, 69, 58) || color == Color.rgb(255, 159, 10) -> AppThemeLogic.SWISS_RED
+            else -> if (uiTheme == AppTheme.SWISS) AppThemeLogic.SWISS_INK else AppThemeLogic.BRUTAL_INK
+        }
+        status.text = s; status.setTextColor(resolved)
         if (heardText != null) heard.text = heardText
         detail.text = det
     }

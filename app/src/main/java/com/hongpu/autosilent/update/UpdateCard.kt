@@ -6,34 +6,65 @@ import android.net.Uri
 import android.provider.Settings
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.TextView
 import com.hongpu.autosilent.BuildConfig
 import com.hongpu.autosilent.R
 import com.hongpu.autosilent.core.Ui
 import kotlin.concurrent.thread
 
-/** 首頁上的「軟體更新」分組（類似 iOS 設定 › 一般 › 軟體更新）。 */
-class UpdateCard(private val a: Activity, parent: LinearLayout) {
-    private val group = Ui.group(a, parent, "軟體更新", null)
-    private val action = Ui.tintedButton(a, "檢查更新") { onAction() }
-    private val row = Ui.row(a, R.drawable.ic_download, Ui.gray(a), "小工具箱 v${BuildConfig.VERSION_NAME}", null, action)
+/** 首頁上的「軟體更新」元件（支援 Apple 分組卡片，也支援瑞士／粗獷風的自訂底部更新列）。 */
+class UpdateCard {
+    private val a: Activity
+    private val titleView: TextView
+    private val subView: TextView
+    private val actionView: TextView
+    private val highlightBadge: ((Boolean) -> Unit)?
+    private val actionSuffix: String
     private var latest: UpdateInfo? = null
     private var busy = false
     private var waitingForPermission = false
 
-    init {
+    /** Apple 風格：標準分組卡片。 */
+    constructor(a: Activity, parent: LinearLayout) {
+        this.a = a
+        this.actionSuffix = ""
+        val group = Ui.group(a, parent, "軟體更新", null)
+        val btn = Ui.tintedButton(a, "檢查更新") { onAction() }
+        val row = Ui.row(a, R.drawable.ic_download, Ui.gray(a), "小工具箱 v${BuildConfig.VERSION_NAME}", null, btn)
         group.add(row.view)
+        this.titleView = row.title
+        this.subView = row.subtitle
+        this.actionView = btn
+        this.highlightBadge = { hi ->
+            row.view.getChildAt(0)?.let { badge ->
+                (badge.background as? android.graphics.drawable.GradientDrawable)?.setColor(if (hi) Ui.blue(a) else Ui.gray(a))
+            }
+        }
         showIdle("小工具箱 v${BuildConfig.VERSION_NAME}", null)
     }
 
-    private fun showIdle(t: String, d: String?, btn: String = "檢查更新", highlight: Boolean = false) {
-        row.title.text = t; Ui.setSubtitle(row, d)
-        action.text = btn; action.isEnabled = true; action.alpha = 1f
-        row.view.getChildAt(0)?.let { badge ->
-            (badge.background as? android.graphics.drawable.GradientDrawable)?.setColor(if (highlight) Ui.blue(a) else Ui.gray(a))
-        }
+    /** 瑞士風／粗獷風：綁定底部更新列的文字與按鈕。 */
+    constructor(a: Activity, titleView: TextView, subView: TextView, actionView: TextView, actionSuffix: String = "") {
+        this.a = a
+        this.titleView = titleView
+        this.subView = subView
+        this.actionView = actionView
+        this.actionSuffix = actionSuffix
+        this.highlightBadge = null
+        actionView.setOnClickListener { onAction() }
+        showIdle("v${BuildConfig.VERSION_NAME}", "已是最新版本")
     }
 
-    private fun busyUi(t: String) { row.title.text = t; action.isEnabled = false; action.alpha = 0.5f }
+    private fun showIdle(t: String, d: String?, btn: String = "檢查更新", highlight: Boolean = false) {
+        titleView.text = t
+        subView.text = d ?: ""
+        subView.visibility = if (d.isNullOrEmpty()) View.GONE else View.VISIBLE
+        actionView.text = if (actionSuffix.isEmpty()) btn else "$btn $actionSuffix"
+        actionView.isEnabled = true; actionView.alpha = 1f
+        highlightBadge?.invoke(highlight)
+    }
+
+    private fun busyUi(t: String) { titleView.text = t; actionView.isEnabled = false; actionView.alpha = 0.5f }
 
     fun onResume() {
         if (waitingForPermission && a.packageManager.canRequestPackageInstalls()) {
@@ -56,10 +87,12 @@ class UpdateCard(private val a: Activity, parent: LinearLayout) {
                         showIdle("有新版本 v${info.versionName}", info.changelog, "更新", highlight = true)
                     } else {
                         latest = null
-                        showIdle("小工具箱 v${BuildConfig.VERSION_NAME}", "已是最新版本")
+                        val idleTitle = if (highlightBadge != null) "小工具箱 v${BuildConfig.VERSION_NAME}" else "v${BuildConfig.VERSION_NAME}"
+                        showIdle(idleTitle, "已是最新版本")
                     }
                 }.onFailure { e ->
-                    if (silent) showIdle("小工具箱 v${BuildConfig.VERSION_NAME}", null)
+                    val idleTitle = if (highlightBadge != null) "小工具箱 v${BuildConfig.VERSION_NAME}" else "v${BuildConfig.VERSION_NAME}"
+                    if (silent) showIdle(idleTitle, if (highlightBadge != null) null else "點右側檢查更新")
                     else showIdle("無法檢查更新", "請確認網路連線（${e.message}）")
                 }
             }
@@ -89,9 +122,9 @@ class UpdateCard(private val a: Activity, parent: LinearLayout) {
         thread {
             val r = runCatching {
                 val f = Updater.download(a, info) { p ->
-                    a.runOnUiThread { row.title.text = if (p >= 0) "下載中… $p%" else "下載中…" }
+                    a.runOnUiThread { titleView.text = if (p >= 0) "下載中… $p%" else "下載中…" }
                 }
-                a.runOnUiThread { row.title.text = "準備安裝…" }
+                a.runOnUiThread { titleView.text = "準備安裝…" }
                 Updater.install(a, f)
             }
             a.runOnUiThread {

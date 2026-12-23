@@ -1,7 +1,7 @@
 # CLAUDE.md — 給 Claude Code 的專案說明
 
 > 一打開 repo 先讀這份，再依需求讀 `HANDOFF.md`、`docs/SEARCH_ALGORITHM_EVAL.md`、`docs/MARKET_RESEARCH.md`。
-> 文件日期：2026-12-13（以 v2.17 為基準）；2026-12-15 補記 v2.18「銀行模式」；2026-12-19 補記：改名為「小工具總開關」並反轉開關方向（v2.21）。
+> 文件日期：2026-12-13（以 v2.17 為基準）；2026-12-15 補記 v2.18「銀行模式」；2026-12-19 補記：改名為「小工具總開關」並反轉開關方向（v2.21）；2026-12-23 補記：v2.22 新增三種即時切換前端風格（Apple／瑞士／粗獷）套用全 App 頁面。
 
 ## 1. 這個專案是什麼
 
@@ -17,8 +17,8 @@
 
 ## 2. 目前版本與規模
 
-- 版本：**v2.21**（`versionCode=23`，見 `version.properties`）
-- 單元測試：**250 個**，全部在 JVM 跑（不需要手機／模擬器）
+- 版本：**v2.22**（`versionCode=24`，見 `version.properties`）
+- 單元測試：**256 個**，全部在 JVM 跑（不需要手機／模擬器）
 - 語言：Kotlin；minSdk／targetSdk 以 `app/build.gradle.kts` 為準
 - 介面文字、註解、commit 訊息一律**繁體中文**
 
@@ -26,7 +26,7 @@
 
 | 模組 | 路徑 | 做什麼 | 與「駕駛語音點歌」的關係 |
 |---|---|---|---|
-| `core` | `core/Features.kt`、`core/Ui.kt` | 功能註冊表、共用 UI | 首頁入口 |
+| `core` | `core/AppTheme.kt`、`core/Features.kt`、`core/Ui.kt` | 三種前端風格（Apple／瑞士／粗獷）、功能註冊表、共用 UI | 首頁入口與全頁主題 |
 | `spotify` | `features/spotify/` | 耳機三連點／助理觸發 → 語音辨識 → 解析 → 個人歌庫比對 → Spotify Web API 播放 | **核心，優先投入** |
 | `voicemsg` | `features/voicemsg/` | 騎車時用耳機唸 IG／LINE 等通知、語音回覆（先唸草稿、說「送出」才發）、唸訊息時暫停音樂 | 駕駛場景延伸；含私人通知資料，**不要對外公開散佈** |
 | `linerpa` | `features/linerpa/` | 無障礙服務抓取 LINE 聊天室、通知記錄、分享接收附件、Webhook 回傳 | **與駕駛無關**，屬私人自動化；Google Play 對無障礙服務有嚴格限制，之後必須獨立拆出 |

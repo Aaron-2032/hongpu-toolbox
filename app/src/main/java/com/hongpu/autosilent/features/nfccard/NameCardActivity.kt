@@ -17,14 +17,16 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.hongpu.autosilent.core.AppTheme
+import com.hongpu.autosilent.core.AppThemeLogic
+import com.hongpu.autosilent.core.ThemePrefs
 import com.hongpu.autosilent.core.Ui
 
-/** 全螢幕「名片模式」：NFC 碰一下＋QR Code 備案＋計數。 */
+/** 全螢幕「名片模式」：NFC 碰一下＋QR Code 備案＋計數（支援三種前端風格）。 */
 class NameCardActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var countText: TextView
@@ -37,7 +39,8 @@ class NameCardActivity : Activity() {
     private lateinit var optIg: TextView
     private val handler = Handler(Looper.getMainLooper())
     private var lastCount = -1
-    private val bg = Color.BLACK
+    private var theme: AppTheme = AppTheme.APPLE
+    private var bg = Color.BLACK
 
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == NfcCard.KEY_TAPS) runOnUiThread { onCount() }
@@ -45,6 +48,14 @@ class NameCardActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        theme = ThemePrefs.get(this)
+        bg = when (theme) {
+            AppTheme.APPLE -> Color.BLACK
+            AppTheme.SWISS -> AppThemeLogic.SWISS_BG
+            AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_BG
+        }
+        if (theme != AppTheme.APPLE) Ui.applyWindowStyle(this)
+
         // 亮螢幕、最大亮度、可顯示在鎖定畫面上
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply { screenBrightness = 1f }
@@ -58,25 +69,41 @@ class NameCardActivity : Activity() {
         if (savedInstanceState == null) NfcCard.setWithIg(this, false)
 
         val c = this
-        fun tv(t: String, size: Float, color: Int = Color.WHITE, bold: Boolean = false) = TextView(c).apply {
+        val fg = when (theme) {
+            AppTheme.APPLE -> Color.WHITE
+            AppTheme.SWISS -> AppThemeLogic.SWISS_INK
+            AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+        }
+        val fg2 = when (theme) {
+            AppTheme.APPLE -> Color.LTGRAY
+            AppTheme.SWISS -> AppThemeLogic.SWISS_INK_2
+            AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK_2
+        }
+        fun tv(t: String, size: Float, color: Int = fg, bold: Boolean = false) = TextView(c).apply {
             text = t; textSize = size; setTextColor(color); gravity = Gravity.CENTER
             if (bold) setTypeface(typeface, Typeface.BOLD)
         }
         root = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(bg); setPadding(Ui.dp(c, 20), Ui.dp(c, 24), Ui.dp(c, 20), Ui.dp(c, 24))
+            setPadding(Ui.dp(c, 20), Ui.dp(c, 24), Ui.dp(c, 20), Ui.dp(c, 24))
+            if (theme == AppTheme.BRUTAL) background = Ui.brutalDotBg(c) else setBackgroundColor(bg)
         }
-        root.addView(tv("碰一下，或掃 QR Code", 24f, bold = true))
-        root.addView(tv("請對方把手機背面，靠在你手機背面中間", 16f, Color.LTGRAY).apply { setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 12)) })
+        root.addView(tv("碰一下，或掃 QR Code", 24f, fg, bold = true))
+        root.addView(tv("請對方把手機背面，靠在你手機背面中間", 16f, fg2).apply { setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 12)) })
 
         // 切換：正式版（給客戶，沒有 IG）／含 IG（朋友）
-        fun opt(t: String, ig: Boolean) = tv(t, 16f, bold = true).apply {
+        fun opt(t: String, ig: Boolean) = tv(t, 16f, fg, bold = true).apply {
             minHeight = Ui.dp(c, 40); setOnClickListener { NfcCard.setWithIg(c, ig); showUrl() }
         }
         optFormal = opt("正式版", false); optIg = opt("含 IG", true)
         igToggle = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = Ui.rounded(Color.rgb(44, 44, 46), Ui.dpf(c, 12f)); val p = Ui.dp(c, 3); setPadding(p, p, p, p)
+            background = when (theme) {
+                AppTheme.APPLE -> Ui.rounded(Color.rgb(44, 44, 46), Ui.dpf(c, 12f))
+                AppTheme.SWISS -> Ui.swissBox(c, AppThemeLogic.SWISS_BG, borderDp = 1.5f)
+                AppTheme.BRUTAL -> Ui.brutalBox(c, AppThemeLogic.BRUTAL_BG, borderDp = 2.5f, shadowDp = 3f)
+            }
+            val p = Ui.dp(c, if (theme == AppTheme.SWISS) 2 else 3); setPadding(p, p, p, p)
             val lp = { LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
             addView(optFormal, lp()); addView(optIg, lp())
         }
@@ -85,33 +112,56 @@ class NameCardActivity : Activity() {
 
         val side = (resources.displayMetrics.widthPixels * 0.78).toInt()
         qr = ImageView(c).apply {
-            background = Ui.rounded(Color.WHITE, Ui.dpf(c, 20f)); val p = Ui.dp(c, 14); setPadding(p, p, p, p)
+            background = when (theme) {
+                AppTheme.APPLE -> Ui.rounded(Color.WHITE, Ui.dpf(c, 20f))
+                AppTheme.SWISS -> Ui.swissBox(c, Color.WHITE, borderDp = 2f)
+                AppTheme.BRUTAL -> Ui.brutalBox(c, Color.WHITE, borderDp = 2.5f, shadowDp = 5f)
+            }
+            val p = Ui.dp(c, 14); setPadding(p, p, p, p)
         }
         root.addView(qr, LinearLayout.LayoutParams(side, side))
-        urlText = tv("", 15f, Color.LTGRAY).apply { setPadding(0, Ui.dp(c, 8), 0, 0) }
+        urlText = tv("", 15f, fg2).apply { setPadding(0, Ui.dp(c, 8), 0, 0) }
         root.addView(urlText)
 
-        countText = tv("", 22f, Color.rgb(48, 209, 88), bold = true).apply { setPadding(0, Ui.dp(c, 16), 0, Ui.dp(c, 4)) }
+        val countColor = when (theme) {
+            AppTheme.APPLE -> Color.rgb(48, 209, 88)
+            AppTheme.SWISS -> AppThemeLogic.SWISS_RED
+            AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+        }
+        countText = tv("", 22f, countColor, bold = true).apply { setPadding(0, Ui.dp(c, 16), 0, Ui.dp(c, 4)) }
         root.addView(countText)
-        nfcWarn = tv("NFC 未開啟，現在只能用 QR Code", 16f, Color.rgb(255, 159, 10))
+        nfcWarn = tv("NFC 未開啟，現在只能用 QR Code", 16f, if (theme == AppTheme.APPLE) Color.rgb(255, 159, 10) else AppThemeLogic.SWISS_RED, bold = theme != AppTheme.APPLE)
         root.addView(nfcWarn)
-        nfcBtn = Ui.tintedButton(c, "開啟 NFC 設定", Color.rgb(10, 132, 255)) {
+        nfcBtn = Ui.tintedButton(c, "開啟 NFC 設定", if (theme == AppTheme.APPLE) Color.rgb(10, 132, 255) else Ui.blue(c)) {
             try { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) } catch (_: Exception) {}
         }
         root.addView(nfcBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(c, 8) })
 
         val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(c, 16), 0, 0) }
         row.addView(AntennaView(c), LinearLayout.LayoutParams(Ui.dp(c, 70), Ui.dp(c, 110)))
-        row.addView(tv("感應位置：手機背面中間（相機下方）\n三星手機的 NFC 天線在背面中央\niPhone 請用「頂端背面」靠近\niPhone 會跳出通知，點一下即可開啟", 14f, Color.LTGRAY).apply {
+        row.addView(tv("感應位置：手機背面中間（相機下方）\n三星手機的 NFC 天線在背面中央\niPhone 請用「頂端背面」靠近\niPhone 會跳出通知，點一下即可開啟", 14f, fg2).apply {
             gravity = Gravity.START; setPadding(Ui.dp(c, 12), 0, 0, 0)
         })
         root.addView(row)
 
-        root.addView(tv("結束名片模式", 18f, Color.WHITE, bold = true).apply {
-            background = Ui.rounded(Color.rgb(44, 44, 46), Ui.dpf(c, 14f)); setOnClickListener { finish() }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 56)).apply { topMargin = Ui.dp(c, 24) })
+        val closeBtn = tv("結束名片模式", 18f, when (theme) {
+            AppTheme.APPLE -> Color.WHITE
+            AppTheme.SWISS -> AppThemeLogic.SWISS_BG
+            AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+        }, bold = true).apply {
+            background = when (theme) {
+                AppTheme.APPLE -> Ui.rounded(Color.rgb(44, 44, 46), Ui.dpf(c, 14f))
+                AppTheme.SWISS -> Ui.swissBox(c, AppThemeLogic.SWISS_INK, borderDp = 2f)
+                AppTheme.BRUTAL -> Ui.brutalBox(c, AppThemeLogic.BRUTAL_LIME, borderDp = 2.5f, shadowDp = 4f)
+            }
+            setOnClickListener { finish() }
+        }
+        root.addView(closeBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(c, 56)).apply { topMargin = Ui.dp(c, 24) })
 
-        setContentView(ScrollView(c).apply { setBackgroundColor(bg); isFillViewport = true; addView(root) })
+        setContentView(ScrollView(c).apply {
+            if (theme == AppTheme.BRUTAL) background = Ui.brutalDotBg(c) else setBackgroundColor(bg)
+            isFillViewport = true; addView(root)
+        })
     }
 
     override fun onResume() {
@@ -144,8 +194,20 @@ class NameCardActivity : Activity() {
         igToggle.visibility = if (canSwitch) View.VISIBLE else View.GONE
         val ig = NfcCard.withIg(this)
         for ((v, on) in listOf(optFormal to !ig, optIg to ig)) {
-            v.background = if (on) Ui.rounded(Color.WHITE, Ui.dpf(this, 9f)) else null
-            v.setTextColor(if (on) Color.BLACK else Color.LTGRAY)
+            when (theme) {
+                AppTheme.APPLE -> {
+                    v.background = if (on) Ui.rounded(Color.WHITE, Ui.dpf(this, 9f)) else null
+                    v.setTextColor(if (on) Color.BLACK else Color.LTGRAY)
+                }
+                AppTheme.SWISS -> {
+                    v.setBackgroundColor(if (on) AppThemeLogic.SWISS_INK else Color.TRANSPARENT)
+                    v.setTextColor(if (on) AppThemeLogic.SWISS_BG else AppThemeLogic.SWISS_INK)
+                }
+                AppTheme.BRUTAL -> {
+                    v.setBackgroundColor(if (on) AppThemeLogic.BRUTAL_LIME else Color.TRANSPARENT)
+                    v.setTextColor(AppThemeLogic.BRUTAL_INK)
+                }
+            }
         }
         val url = NfcCard.shareUrl(this)
         qr.setImageBitmap(Qr.bitmap(url, 600))
@@ -156,18 +218,25 @@ class NameCardActivity : Activity() {
         countText.text = "已分享 ${NfcCard.taps(this)} 次"
     }
 
-    /** 有人讀取成功：閃綠色＋震動，1.5 秒後自動回到待命。 */
+    /** 有人讀取成功：閃高亮色＋震動，1.5 秒後自動回到待命。 */
     private fun onCount() {
         val n = NfcCard.taps(this)
         if (n <= lastCount) { lastCount = n; showCount(); return }
         lastCount = n
         countText.text = "已傳送・第 $n 位"
-        root.setBackgroundColor(Color.rgb(16, 92, 40))
+        root.setBackgroundColor(when (theme) {
+            AppTheme.APPLE -> Color.rgb(16, 92, 40)
+            AppTheme.SWISS -> AppThemeLogic.SWISS_RED
+            AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_LIME
+        })
         try {
             @Suppress("DEPRECATION")
             getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(120, VibrationEffect.DEFAULT_AMPLITUDE))
         } catch (_: Exception) {}
         handler.removeCallbacksAndMessages(null)
-        handler.postDelayed({ root.setBackgroundColor(bg); showCount() }, 1500)
+        handler.postDelayed({
+            if (theme == AppTheme.BRUTAL) root.background = Ui.brutalDotBg(this) else root.setBackgroundColor(bg)
+            showCount()
+        }, 1500)
     }
 }

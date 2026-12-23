@@ -119,8 +119,7 @@ class MarqueeActivity : Activity() {
         if (ids.isEmpty()) {
             listBox.addView(Ui.row(c, R.drawable.ic_text, Ui.gray(c), "桌面上還沒有跑馬燈", "按下方「把跑馬燈加到桌面」").view)
         } else ids.forEachIndexed { i, id ->
-            if (i > 0) listBox.addView(View(c).apply { setBackgroundColor(getColor(R.color.separator)) },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxOf(1, Ui.dp(c, 1) / 2)).apply { marginStart = Ui.dp(c, 58) })
+            if (i > 0) listBox.addView(Ui.divider(c, Ui.dp(c, 58)))
             val cfg = MarqueeStore.load(c, id)
             val mode = if (cfg.scroll) "跑馬燈" else "靜態"
             val sw = MqUi.swatch(c, (cfg.bgColor and 0xFFFFFF) or (maxOf(cfg.bgAlpha, 60) shl 24))

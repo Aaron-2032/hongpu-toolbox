@@ -2,6 +2,7 @@
 
 > 對象：接手的 Claude Code。日期：2026-12-13，基準版本 v2.17（versionCode 19）。
 > 2026-12-15 補記：v2.18（versionCode 20）新增「銀行模式」（`features/bankmode/`），測試 244 個；見下方 `9。
+> 2026-12-23 補記：v2.22（versionCode 24）新增三種可即時切換的前端設計風格（`core/AppTheme.kt`、`core/Ui.kt`：Apple／瑞士字體排印風／新粗獷機能風），套用至 App 內全部 12 個可見頁面，單元測試 256 個。
 > 相關文件：`CLAUDE.md`（快速導覽）、`docs/SEARCH_ALGORITHM_EVAL.md`（搜歌演算法評估）、`docs/MARKET_RESEARCH.md`（市場與政策調查）。
 
 ## 0. 先讀這 5 點
