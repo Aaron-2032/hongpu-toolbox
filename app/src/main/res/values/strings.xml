@@ -6,6 +6,7 @@
     <string name="shortcut_bankmode">小工具總開關</string>
     <string name="shortcut_bankmode_long">小工具總開關（切換暫停／恢復）</string>
     <string name="marquee_widget_desc">桌面跑馬燈：會捲動的文字或便條，樣式全可調</string>
+    <string name="library_qr_widget_desc">台大圖書館入館 QR：點一下產生 60 秒入館 QR 並調到最亮</string>
     <string name="line_rpa_accessibility_desc">小工具箱 LINE 抓取：只在你按下「抓取 LINE 對話」（快速設定磚或懸浮鈕）時，讀取目前 LINE 聊天室畫面上的文字並自動往上捲動，整理成對話紀錄存在這支手機。只作用於官方 LINE App，不會傳送訊息或點擊其他內容；資料只會在你設定 Webhook 或按分享時才離開手機。</string>
     <string name="line_rpa_accessibility_summary">抓取目前的 LINE 聊天室對話</string>
     <string name="line_share_label">小工具箱（LINE 抓取）</string>

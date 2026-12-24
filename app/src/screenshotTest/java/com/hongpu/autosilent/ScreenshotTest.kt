@@ -165,4 +165,55 @@ class ScreenshotTest {
         com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.BRUTAL)
         shoot("home_brutal_night", MainActivity::class.java)
     }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun library() {
+        val app = RuntimeEnvironment.getApplication()
+        val themes = listOf(
+            "apple" to com.hongpu.autosilent.core.AppTheme.APPLE,
+            "swiss" to com.hongpu.autosilent.core.AppTheme.SWISS,
+            "brutal" to com.hongpu.autosilent.core.AppTheme.BRUTAL,
+        )
+        for ((n, t) in themes) {
+            com.hongpu.autosilent.core.ThemePrefs.set(app, t)
+            com.hongpu.autosilent.features.library.LibraryQrPrefs.clearLineId(app)
+            shoot("library_unset_$n", com.hongpu.autosilent.features.library.LibraryQrActivity::class.java)
+            com.hongpu.autosilent.features.library.LibraryQrPrefs.setLineId(app, "U00000000000000000000000000000000")
+            shoot("library_$n", com.hongpu.autosilent.features.library.LibraryQrActivity::class.java) { a ->
+                // 模擬已取得的 QR（不連網）：用假字串畫 QR 並顯示倒數
+                val img = a.javaClass.getDeclaredField("qrImage").apply { isAccessible = true }.get(a) as android.widget.ImageView
+                img.setImageBitmap(com.hongpu.autosilent.features.library.LibraryQrBitmap.make("DEMO-QR-CODE-0001", 720))
+                img.visibility = View.VISIBLE
+                (a.javaClass.getDeclaredField("qrMessage").apply { isAccessible = true }.get(a) as View).visibility = View.GONE
+                (a.javaClass.getDeclaredField("countdown").apply { isAccessible = true }.get(a) as android.widget.TextView).text = "剩 47 秒"
+                (a.javaClass.getDeclaredField("validText").apply { isAccessible = true }.get(a) as android.widget.TextView).text = "有效至 18:41:26・歸零自動刷新"
+            }
+            shoot("home7_$n", MainActivity::class.java)
+        }
+        // 桌面小工具（App 外部畫面）
+        val L = com.hongpu.autosilent.features.library.LibraryQrPrefs
+        fun widget(name: String) {
+            val rv = com.hongpu.autosilent.features.library.LibraryQrWidgetProvider.build(app)
+            val v = rv.apply(app, android.widget.FrameLayout(app))
+            val w = 720; val h = 840
+            v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+            v.layout(0, 0, w, h)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            Canvas(bmp).apply { drawColor(0xFF6A7FB0.toInt()); v.draw(this) }
+            File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        L.clearLineId(app); widget("lq_widget_unset")
+        L.setLineId(app, "U00000000000000000000000000000000"); L.clearWidgetQr(app); widget("lq_widget_idle")
+        L.setWidgetQr(app, "DEMO-QR-CODE-0001", System.currentTimeMillis() + 47_000); widget("lq_widget_qr")
+        L.setWidgetError(app, "無法連線到圖書館系統，請確認網路"); widget("lq_widget_error")
+        L.clearWidgetQr(app)
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-night-xxhdpi") fun libraryNight() {
+        val app = RuntimeEnvironment.getApplication()
+        com.hongpu.autosilent.features.library.LibraryQrPrefs.clearLineId(app)
+        com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.SWISS)
+        shoot("library_swiss_night", com.hongpu.autosilent.features.library.LibraryQrActivity::class.java)
+        com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.BRUTAL)
+        shoot("library_brutal_night", com.hongpu.autosilent.features.library.LibraryQrActivity::class.java)
+    }
 }

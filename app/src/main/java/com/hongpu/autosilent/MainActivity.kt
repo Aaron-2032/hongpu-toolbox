@@ -123,7 +123,7 @@ class MainActivity : Activity() {
         }
         meta.addView(metaTv("PERSONAL TOOLS", Gravity.START), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         meta.addView(metaTv("TAIPEI · 2026", Gravity.CENTER), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        meta.addView(metaTv("INDEX 06", Gravity.END), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        meta.addView(metaTv("INDEX 07", Gravity.END), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         col.addView(meta)
         col.addView(View(c).apply { setBackgroundColor(AppThemeLogic.SWISS_INK) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, Ui.dp(c, 1))))
@@ -148,9 +148,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 12))
         }
-        subRow.addView(Ui.text(c, "六個個人小工具，一個總開關", 13f, AppThemeLogic.SWISS_INK_2),
+        subRow.addView(Ui.text(c, "七個個人小工具，一個總開關", 13f, AppThemeLogic.SWISS_INK_2),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        subRow.addView(Ui.text(c, "01 — 06", 13f, AppThemeLogic.SWISS_INK, bold = true).apply { letterSpacing = 0.08f })
+        subRow.addView(Ui.text(c, "01 — 07", 13f, AppThemeLogic.SWISS_INK, bold = true).apply { letterSpacing = 0.08f })
         col.addView(subRow)
 
         // 三種風格切換（瑞士 0px 黑框 3 欄）

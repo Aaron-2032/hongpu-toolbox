@@ -41,6 +41,8 @@ object Features {
             MarqueeActivity::class.java) { MarqueeStore.summary(it) },
         Feature(R.drawable.ic_chat, R.color.sys_green, "LINE 抓取", "抓 LINE 客戶訊息與附件，交給 AI 或回傳雲端",
             LineRpaActivity::class.java) { LineRpa.summary(it) },
+        Feature(R.drawable.ic_library_qr, R.color.sys_teal, "台大圖書館入館", "桌面點一下產生入館 QR 並調最亮，刷進後回到自動亮度",
+            com.hongpu.autosilent.features.library.LibraryQrActivity::class.java) { com.hongpu.autosilent.features.library.LibraryQrPrefs.summary(it) },
         Feature(R.drawable.ic_bank, R.color.sys_indigo, "小工具總開關", "平常開啟；用銀行、支付等 App 前關閉暫停，用完切回開啟恢復",
             com.hongpu.autosilent.features.bankmode.BankModeActivity::class.java) { com.hongpu.autosilent.features.bankmode.BankMode.summary(it) },
     )
