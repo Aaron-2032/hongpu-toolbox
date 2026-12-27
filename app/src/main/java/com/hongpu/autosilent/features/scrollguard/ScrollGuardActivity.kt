@@ -133,6 +133,22 @@ class ScrollGuardActivity : Activity() {
             gApps.add(block, inset = 0)
         }
 
+        // 2.5 停手冷卻鎖
+        val gCool = Ui.group(
+            c, col, "停手冷卻鎖",
+            info = "• 按下「不滑了，回桌面」後，該 App 會立即進入冷卻期。\n" +
+                "• 冷卻期內再次打開同一 App 會立刻跳出阻擋，不再給予原本的 1～10 分鐘計時寬限。\n" +
+                "• 完成一次解鎖驗證即解除冷卻；各 App 冷卻彼此獨立。\n" +
+                "• 設為「關閉」則維持按回桌面後歸零重計。",
+        )
+        val coolOpts = ScrollGuardConfig.COOLDOWN_OPTIONS.map { it to ScrollGuardConfig.cooldownShortLabel(it) }
+        val coolSeg = Ui.segmented(c, coolOpts, cfg.reopenCooldownMinutes) { mins ->
+            ScrollGuardPrefs.setReopenCooldownMinutes(c, mins)
+            ScrollGuardRuntime.onConfigChanged(c)
+        }
+        compactSegment(coolSeg)
+        gCool.add(Ui.padded(c, coolSeg, h = 12, vert = 10), inset = 0)
+
         // 3. 阻擋方式
         val gMode = Ui.group(
             c, col, "阻擋方式",

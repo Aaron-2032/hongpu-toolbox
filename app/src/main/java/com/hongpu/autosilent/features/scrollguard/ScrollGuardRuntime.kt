@@ -51,6 +51,7 @@ object ScrollGuardRuntime {
         engine = ScrollGuardEngine(
             initialHoldStage = ScrollGuardPrefs.holdStage(svc),
             initialDayKey = ScrollGuardPrefs.todayKey(),
+            initialCooldownUntil = ScrollGuardPrefs.loadCooldowns(svc),
         )
         registerScreenReceiver(svc)
         ensureTicker()
@@ -101,7 +102,7 @@ object ScrollGuardRuntime {
                     lastClassName = event.className?.toString()
                     val entered = GuardApp.fromPackage(pkg)
                     // 設為「開啟就跳出」的 App：一進入視窗立刻評估並彈出阻擋，不必等下一次 1 秒 tick
-                    if (entered != null && cfg.isWatching(entered) && cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE) {
+                    if (entered != null && cfg.isWatching(entered) && (cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE || engine.isInCooldown(entered, now))) {
                         main.post { step(svc) }
                     }
                 }
@@ -114,7 +115,7 @@ object ScrollGuardRuntime {
                     if (entered != null && cfg.isWatching(entered)) {
                         lastPackageName = pkg
                         lastClassName = event.className?.toString()
-                        if (cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE && !engine.blocking) {
+                        if ((cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE || engine.isInCooldown(entered, now)) && !engine.blocking) {
                             main.post { step(svc) }
                         }
                     }
@@ -153,11 +154,17 @@ object ScrollGuardRuntime {
             activeBlockType = null
         } else if (out.shouldTriggerBlock) {
             val app = out.triggeredApp ?: return
-            triggerRealOverlay(svc, cfg, app, out.triggeredImmediate)
+            triggerRealOverlay(svc, cfg, app, out.triggeredImmediate, out.triggeredCooldownRemainingMs)
         }
     }
 
-    private fun triggerRealOverlay(svc: AccessibilityService, cfg: ScrollGuardConfig, app: GuardApp, immediate: Boolean) {
+    private fun triggerRealOverlay(
+        svc: AccessibilityService,
+        cfg: ScrollGuardConfig,
+        app: GuardApp,
+        immediate: Boolean,
+        cooldownRemainingMs: Long = 0L,
+    ) {
         val (type, nextCursor) = RotationLogic.pick(cfg.mode, ScrollGuardPrefs.rotateCursor(svc))
         ScrollGuardPrefs.setRotateCursor(svc, nextCursor)
         ScrollGuardPrefs.incBlocked(svc)
@@ -165,6 +172,7 @@ object ScrollGuardRuntime {
         val holdSec = engine.holdSeconds()
         val holdRound = engine.holdStage + 1
         val marquee = MarqueeTextLogic.resolve(cfg, app, immediate)
+        val cooldownNotice = if (cooldownRemainingMs > 0L) ScrollGuardConfig.formatCooldownRemaining(cooldownRemainingMs) else null
         ScrollGuardOverlay.show(
             ctx = svc,
             type = type,
@@ -173,17 +181,22 @@ object ScrollGuardRuntime {
             holdSeconds = holdSec,
             holdRound = holdRound,
             preview = false,
+            cooldownNotice = cooldownNotice,
             onUnlock = { grantMinutes ->
                 val usedHold = activeBlockType == ActiveBlockType.HOLD
                 activeBlockType = null
                 ScrollGuardPrefs.incUnlocked(svc)
+                ScrollGuardPrefs.clearCooldown(svc, app)
                 engine.onUnlocked(app, grantMinutes, ScrollGuardPrefs.load(svc), usedHold)
                 ScrollGuardPrefs.setHoldStage(svc, engine.holdStage)
             },
             onStopToHome = {
                 activeBlockType = null
                 ScrollGuardPrefs.incStopped(svc)
-                engine.onStoppedToHome(app)
+                val stopNow = System.currentTimeMillis()
+                val curCfg = ScrollGuardPrefs.load(svc)
+                engine.onStoppedToHome(app, stopNow, curCfg)
+                ScrollGuardPrefs.setCooldownUntil(svc, app, engine.cooldownUntilFor(app))
                 goHome(svc)
             },
         )

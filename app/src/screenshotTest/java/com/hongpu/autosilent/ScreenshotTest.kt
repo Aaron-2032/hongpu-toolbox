@@ -283,4 +283,18 @@ class ScreenshotTest {
             shoot("v228_library_$n", com.hongpu.autosilent.features.library.LibraryQrActivity::class.java)
         }
     }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun scrollGuardV229() {
+        val app = RuntimeEnvironment.getApplication()
+        com.hongpu.autosilent.features.scrollguard.ScrollGuardPrefs.setEnabled(app, true)
+        com.hongpu.autosilent.features.scrollguard.ScrollGuardPrefs.setReopenCooldownMinutes(app, 10)
+        for ((n, t) in listOf(
+            "apple" to com.hongpu.autosilent.core.AppTheme.APPLE,
+            "swiss" to com.hongpu.autosilent.core.AppTheme.SWISS,
+            "brutal" to com.hongpu.autosilent.core.AppTheme.BRUTAL,
+        )) {
+            com.hongpu.autosilent.core.ThemePrefs.set(app, t)
+            shoot("v229_scrollguard_$n", com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java)
+        }
+    }
 }

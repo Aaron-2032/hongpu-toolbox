@@ -58,6 +58,7 @@ object ScrollGuardOverlay {
         holdSeconds: Int,
         holdRound: Int,
         preview: Boolean,
+        cooldownNotice: String? = null,
         onUnlock: (grantMinutes: Int?) -> Unit,
         onStopToHome: () -> Unit,
     ) {
@@ -91,6 +92,23 @@ object ScrollGuardOverlay {
             if (preview) {
                 container.addView(label(app, "預覽測試模式（不會記錄統計，也不會真的切回桌面）", 12.5f, Color.rgb(255, 232, 102), bold = true).apply {
                     gravity = Gravity.CENTER; setPadding(Ui.dp(app, 16), Ui.dp(app, 8), Ui.dp(app, 16), 0)
+                })
+            } else if (!cooldownNotice.isNullOrBlank()) {
+                val badgeBg = GradientDrawable().apply {
+                    setColor(Color.argb(220, 180, 52, 40))
+                    cornerRadius = Ui.dpf(app, 14f)
+                }
+                val noticeView = label(app, cooldownNotice, 13f, Color.WHITE, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    background = badgeBg
+                    setPadding(Ui.dp(app, 14), Ui.dp(app, 6), Ui.dp(app, 14), Ui.dp(app, 6))
+                }
+                container.addView(noticeView, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = Ui.dp(app, if (landscape) 6 else 12)
                 })
             }
 

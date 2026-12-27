@@ -41,6 +41,9 @@ object ScrollGuardPrefs {
             customMarqueeText = customMarquee,
             phraseText = p.getString("phrase", ScrollGuardConfig.DEFAULT_PHRASE)
                 ?.takeIf { it.isNotBlank() } ?: ScrollGuardConfig.DEFAULT_PHRASE,
+            reopenCooldownMinutes = ScrollGuardConfig.sanitizeCooldown(
+                p.getInt("reopen_cooldown_min", ScrollGuardConfig.DEFAULT_REOPEN_COOLDOWN_MINUTES),
+            ),
         )
     }
 
@@ -54,6 +57,29 @@ object ScrollGuardPrefs {
     }
     fun setPhraseText(c: Context, text: String) =
         sp(c).edit().putString("phrase", text.trim().ifEmpty { ScrollGuardConfig.DEFAULT_PHRASE }).apply()
+
+    fun setReopenCooldownMinutes(c: Context, minutes: Int) =
+        sp(c).edit().putInt("reopen_cooldown_min", ScrollGuardConfig.sanitizeCooldown(minutes)).apply()
+
+    private fun cooldownKey(app: GuardApp) = "cooldown_until_${app.watchPrefKey}"
+
+    fun loadCooldowns(c: Context, nowMs: Long = System.currentTimeMillis()): Map<GuardApp, Long> {
+        val p = sp(c)
+        return buildMap {
+            for (app in GuardApp.values()) {
+                val until = p.getLong(cooldownKey(app), 0L)
+                if (until > nowMs) put(app, until)
+            }
+        }
+    }
+
+    fun setCooldownUntil(c: Context, app: GuardApp, untilMs: Long) {
+        val ed = sp(c).edit()
+        if (untilMs > 0L) ed.putLong(cooldownKey(app), untilMs) else ed.remove(cooldownKey(app))
+        ed.apply()
+    }
+
+    fun clearCooldown(c: Context, app: GuardApp) = setCooldownUntil(c, app, 0L)
 
     fun rotateCursor(c: Context): Int = sp(c).getInt("rotate_cursor", 0)
     fun setRotateCursor(c: Context, v: Int) = sp(c).edit().putInt("rotate_cursor", v).apply()

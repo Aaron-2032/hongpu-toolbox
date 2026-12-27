@@ -85,6 +85,8 @@ data class ScrollGuardConfig(
     /** 空字串表示使用系統智慧預設跑馬燈；有值時一律顯示使用者自訂文案。 */
     val customMarqueeText: String = "",
     val phraseText: String = DEFAULT_PHRASE,
+    /** 按下「不滑了，回桌面」後的停手冷卻鎖分鐘數（0 = 關閉；預設 10 分鐘）。 */
+    val reopenCooldownMinutes: Int = DEFAULT_REOPEN_COOLDOWN_MINUTES,
 ) {
     fun isWatching(app: GuardApp): Boolean = app in watchedApps
     fun limitMinutesFor(app: GuardApp): Int = (appLimitMinutes[app] ?: app.defaultLimitMinutes).coerceAtLeast(0)
@@ -92,12 +94,23 @@ data class ScrollGuardConfig(
     companion object {
         const val IMMEDIATE = 0
         const val DEFAULT_GRANT_MINUTES = 3
+        const val DEFAULT_REOPEN_COOLDOWN_MINUTES = 10
         const val DEFAULT_MARQUEE = "你已經無意識滑超過 3 分鐘了 ・ 先停一下，想想原本要幹嘛"
         const val DEFAULT_PHRASE = "我確定要再滑三分鐘"
         val LIMIT_OPTIONS = listOf(0, 1, 2, 3, 5, 10)
+        val COOLDOWN_OPTIONS = listOf(0, 5, 10, 15, 30)
 
         fun limitShortLabel(minutes: Int): String = if (minutes <= 0) "開就擋" else "${minutes}分"
         fun limitFullLabel(minutes: Int): String = if (minutes <= 0) "開啟就跳出" else "使用滿 $minutes 分鐘後跳出"
+        fun cooldownShortLabel(minutes: Int): String = if (minutes <= 0) "關閉" else "${minutes}分"
+        fun sanitizeCooldown(minutes: Int): Int = if (minutes in COOLDOWN_OPTIONS) minutes else DEFAULT_REOPEN_COOLDOWN_MINUTES
+
+        fun formatCooldownRemaining(remainingMs: Long): String {
+            val totalSec = ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
+            val m = totalSec / 60L
+            val sec = totalSec % 60L
+            return if (m > 0L) "剛按回桌面，冷卻中（剩 ${m} 分 ${sec} 秒）" else "剛按回桌面，冷卻中（剩 ${sec} 秒）"
+        }
     }
 }
 
@@ -207,6 +220,7 @@ data class TickOutcome(
     val shouldDismissBlock: Boolean,
     val triggeredApp: GuardApp? = null,
     val triggeredImmediate: Boolean = false,
+    val triggeredCooldownRemainingMs: Long = 0L,
 )
 
 /**
@@ -215,7 +229,11 @@ data class TickOutcome(
  * - 支援「使用滿 N 分鐘」：IG/Threads/YT 僅計滑動（25 秒寬限）與看影片，遊戲計前景時間；離開 60 秒歸零。
  * - 長按遞增階數：10 → 20 → 30 秒，全部離開 15 分鐘或跨日歸零。
  */
-class ScrollGuardEngine(initialHoldStage: Int = 0, initialDayKey: String = "") {
+class ScrollGuardEngine(
+    initialHoldStage: Int = 0,
+    initialDayKey: String = "",
+    initialCooldownUntil: Map<GuardApp, Long> = emptyMap(),
+) {
     companion object {
         const val SCROLL_GRACE_MS = 25_000L
         const val LEAVE_RESET_SESSION_MS = 60_000L
@@ -234,9 +252,14 @@ class ScrollGuardEngine(initialHoldStage: Int = 0, initialDayKey: String = "") {
         var grantLimitMs: Long? = null,
         var lastScrollMs: Long = Long.MIN_VALUE / 4,
         var leftAtMs: Long? = null,
+        var reopenCooldownUntilMs: Long = 0L,
     )
 
-    private val sessions = HashMap<GuardApp, AppSession>()
+    private val sessions = HashMap<GuardApp, AppSession>().apply {
+        for ((app, untilMs) in initialCooldownUntil) {
+            if (untilMs > 0L) put(app, AppSession(reopenCooldownUntilMs = untilMs))
+        }
+    }
     var holdStage: Int = initialHoldStage.coerceIn(0, 2)
         private set
     var activeBlockingApp: GuardApp? = null
@@ -250,6 +273,8 @@ class ScrollGuardEngine(initialHoldStage: Int = 0, initialDayKey: String = "") {
     private fun session(app: GuardApp): AppSession = sessions.getOrPut(app) { AppSession() }
 
     fun accumulatedMsFor(app: GuardApp): Long = sessions[app]?.accumulatedMs ?: 0L
+    fun cooldownUntilFor(app: GuardApp): Long = sessions[app]?.reopenCooldownUntilMs ?: 0L
+    fun isInCooldown(app: GuardApp, nowMs: Long): Boolean = cooldownUntilFor(app) > nowMs
     fun hasAnyActiveSession(): Boolean = sessions.values.any { it.accumulatedMs > 0L || it.grantLimitMs != null }
 
     fun onScroll(app: GuardApp, nowMs: Long) {
@@ -315,6 +340,22 @@ class ScrollGuardEngine(initialHoldStage: Int = 0, initialDayKey: String = "") {
 
         val limitMin = config.limitMinutesFor(currentApp)
 
+        // 情況 0：停手冷卻鎖（剛按「不滑了，回桌面」且仍在冷卻期內重開同一 App）-> 立刻阻擋，不給計時寬限
+        val cooldownRemaining = (s.reopenCooldownUntilMs - nowMs).coerceAtLeast(0L)
+        if (cooldownRemaining > 0L && s.grantLimitMs == null) {
+            activeBlockingApp = currentApp
+            return TickOutcome(
+                shouldTriggerBlock = true,
+                shouldDismissBlock = switchedFromBlocked,
+                triggeredApp = currentApp,
+                triggeredImmediate = true,
+                triggeredCooldownRemainingMs = cooldownRemaining,
+            )
+        }
+        if (s.reopenCooldownUntilMs > 0L && nowMs >= s.reopenCooldownUntilMs) {
+            s.reopenCooldownUntilMs = 0L
+        }
+
         // 情況 A：設定為「開啟就跳出（0 分鐘）」且目前不在解鎖後的放行期間 -> 立刻阻擋
         if (limitMin == ScrollGuardConfig.IMMEDIATE && s.grantLimitMs == null) {
             activeBlockingApp = currentApp
@@ -357,6 +398,7 @@ class ScrollGuardEngine(initialHoldStage: Int = 0, initialDayKey: String = "") {
         if (activeBlockingApp == app) activeBlockingApp = null
         val s = session(app)
         s.accumulatedMs = 0L
+        s.reopenCooldownUntilMs = 0L
         val appLimit = config.limitMinutesFor(app)
         s.grantLimitMs = when {
             grantMinutes != null -> grantMinutes.coerceAtLeast(1) * 60_000L
@@ -366,11 +408,18 @@ class ScrollGuardEngine(initialHoldStage: Int = 0, initialDayKey: String = "") {
         if (usedHold) holdStage = (holdStage + 1).coerceAtMost(2)
     }
 
-    fun onStoppedToHome(app: GuardApp) {
+    fun onStoppedToHome(app: GuardApp, nowMs: Long = 0L, config: ScrollGuardConfig? = null) {
         if (activeBlockingApp == app) activeBlockingApp = null
         val s = session(app)
         s.accumulatedMs = 0L
         s.grantLimitMs = null
+        if (config != null) {
+            s.reopenCooldownUntilMs = if (config.reopenCooldownMinutes > 0 && nowMs > 0L) {
+                nowMs + config.reopenCooldownMinutes * 60_000L
+            } else {
+                0L
+            }
+        }
     }
 
     fun onDismissedExternally() {

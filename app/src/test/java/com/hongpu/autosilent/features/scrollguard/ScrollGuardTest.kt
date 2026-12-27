@@ -367,4 +367,119 @@ class ScrollGuardTest {
         assertTrue(out.shouldDismissBlock)
         assertFalse(e.blocking)
     }
+
+    @Test fun reopenCooldownImmediatelyBlocksReopenAndReportsRemainingTime() {
+        val cfg = defaultCfg.copy(reopenCooldownMinutes = 10)
+        val e = ScrollGuardEngine(initialDayKey = "2026-12-28")
+        val ig = Classification(GuardApp.INSTAGRAM, ScreenActivity.ACTIVE_VIDEO)
+        val out = Classification(null, ScreenActivity.OUTSIDE)
+
+        // 先在 IG 按下「不滑了，回桌面」
+        val stopAt = 100_000L
+        e.onStoppedToHome(GuardApp.INSTAGRAM, stopAt, cfg)
+        assertEquals(stopAt + 10 * 60_000L, e.cooldownUntilFor(GuardApp.INSTAGRAM))
+        assertEquals(0L, e.accumulatedMsFor(GuardApp.INSTAGRAM))
+
+        // 切回桌面 2 分鐘（超過 60 秒 session 重置門檻，但冷卻鎖不可被清掉！）
+        e.tick(stopAt + 1_000L, "2026-12-28", out, cfg)
+        e.tick(stopAt + 120_000L, "2026-12-28", out, cfg)
+        assertTrue(e.isInCooldown(GuardApp.INSTAGRAM, stopAt + 120_000L))
+
+        // 第 2 分 30 秒重新打開 IG：不給 3 分鐘計時寬限，立刻跳出鎖屏並帶剩餘 7 分 30 秒
+        val reopenAt = stopAt + 150_000L
+        val res = e.tick(reopenAt, "2026-12-28", ig, cfg)
+        assertTrue(res.shouldTriggerBlock)
+        assertEquals(GuardApp.INSTAGRAM, res.triggeredApp)
+        assertEquals(450_000L, res.triggeredCooldownRemainingMs)
+        assertEquals("剛按回桌面，冷卻中（剩 7 分 30 秒）", ScrollGuardConfig.formatCooldownRemaining(res.triggeredCooldownRemainingMs))
+    }
+
+    @Test fun reopenCooldownExpiresAndRestoresNormalTimerRule() {
+        val cfg = defaultCfg.copy(reopenCooldownMinutes = 5)
+        val e = ScrollGuardEngine(initialDayKey = "2026-12-28")
+        val ig = Classification(GuardApp.INSTAGRAM, ScreenActivity.ACTIVE_VIDEO)
+        val stopAt = 50_000L
+        e.onStoppedToHome(GuardApp.INSTAGRAM, stopAt, cfg)
+
+        // 剛好滿 5 分鐘後重開 IG：冷卻到期，恢復正常 3 分鐘計時規則（不會立刻擋）
+        val after = stopAt + 5 * 60_000L
+        val res = e.tick(after, "2026-12-28", ig, cfg)
+        assertFalse(res.shouldTriggerBlock)
+        assertEquals(0L, res.triggeredCooldownRemainingMs)
+        assertEquals(0L, e.cooldownUntilFor(GuardApp.INSTAGRAM))
+    }
+
+    @Test fun unlockDuringCooldownClearsCooldownAndGrantsGrace() {
+        val cfg = defaultCfg.copy(reopenCooldownMinutes = 10)
+        val e = ScrollGuardEngine(initialDayKey = "2026-12-28")
+        val ig = Classification(GuardApp.INSTAGRAM, ScreenActivity.ACTIVE_VIDEO)
+        val stopAt = 10_000L
+        e.onStoppedToHome(GuardApp.INSTAGRAM, stopAt, cfg)
+
+        // 30 秒後重開立刻被擋
+        assertTrue(e.tick(stopAt + 30_000L, "2026-12-28", ig, cfg).shouldTriggerBlock)
+        // 完成解鎖驗證（給予 3 分鐘寬限）
+        e.onUnlocked(GuardApp.INSTAGRAM, grantMinutes = 3, config = cfg, usedHold = false)
+        assertEquals(0L, e.cooldownUntilFor(GuardApp.INSTAGRAM))
+        assertFalse(e.blocking)
+
+        // 解鎖後繼續看 1 分鐘不應再立刻跳鎖
+        var t = stopAt + 31_000L
+        repeat(60) {
+            t += 1_000L
+            assertFalse(e.tick(t, "2026-12-28", ig, cfg).shouldTriggerBlock)
+        }
+    }
+
+    @Test fun stoppingAgainDuringCooldownRefreshesCooldownDeadline() {
+        val cfg = defaultCfg.copy(reopenCooldownMinutes = 10)
+        val e = ScrollGuardEngine(initialDayKey = "2026-12-28")
+        val ig = Classification(GuardApp.INSTAGRAM, ScreenActivity.ACTIVE_VIDEO)
+        val firstStop = 10_000L
+        e.onStoppedToHome(GuardApp.INSTAGRAM, firstStop, cfg)
+
+        // 4 分鐘後重開被擋，再次按「不滑了，回桌面」
+        val secondStop = firstStop + 4 * 60_000L
+        assertTrue(e.tick(secondStop, "2026-12-28", ig, cfg).shouldTriggerBlock)
+        e.onStoppedToHome(GuardApp.INSTAGRAM, secondStop, cfg)
+        assertEquals(secondStop + 10 * 60_000L, e.cooldownUntilFor(GuardApp.INSTAGRAM))
+
+        // 超過第一次的 10 分鐘（第 11 分鐘），但未滿第二次的 10 分鐘（第 14 分鐘）-> 仍應立刻被擋
+        val checkAt = firstStop + 11 * 60_000L
+        val res = e.tick(checkAt, "2026-12-28", ig, cfg)
+        assertTrue(res.shouldTriggerBlock)
+        assertEquals(3 * 60_000L, res.triggeredCooldownRemainingMs)
+    }
+
+    @Test fun cooldownZeroDisablesReopenLockAndAppsAreIndependent() {
+        // 設為 0（關閉）：按回桌面後重開不立刻鎖
+        val offCfg = defaultCfg.copy(reopenCooldownMinutes = 0)
+        val eOff = ScrollGuardEngine(initialDayKey = "2026-12-28")
+        val ig = Classification(GuardApp.INSTAGRAM, ScreenActivity.ACTIVE_VIDEO)
+        eOff.onStoppedToHome(GuardApp.INSTAGRAM, 10_000L, offCfg)
+        assertEquals(0L, eOff.cooldownUntilFor(GuardApp.INSTAGRAM))
+        assertFalse(eOff.tick(20_000L, "2026-12-28", ig, offCfg).shouldTriggerBlock)
+
+        // 各 App 冷卻彼此獨立：IG 進冷卻不影響 YouTube
+        val onCfg = defaultCfg.copy(reopenCooldownMinutes = 10)
+        val e = ScrollGuardEngine(initialDayKey = "2026-12-28")
+        val yt = Classification(GuardApp.YOUTUBE, ScreenActivity.ACTIVE_VIDEO)
+        e.onStoppedToHome(GuardApp.INSTAGRAM, 10_000L, onCfg)
+        assertFalse(e.tick(20_000L, "2026-12-28", yt, onCfg).shouldTriggerBlock)
+        assertTrue(e.tick(25_000L, "2026-12-28", ig, onCfg).shouldTriggerBlock)
+    }
+
+    @Test fun initialPersistedCooldownSurvivesEngineRecreation() {
+        val cfg = defaultCfg.copy(reopenCooldownMinutes = 10)
+        val persistedUntil = 500_000L
+        val e = ScrollGuardEngine(
+            initialDayKey = "2026-12-28",
+            initialCooldownUntil = mapOf(GuardApp.THREADS to persistedUntil),
+        )
+        val threads = Classification(GuardApp.THREADS, ScreenActivity.ACTIVE_VIDEO)
+        val res = e.tick(440_000L, "2026-12-28", threads, cfg)
+        assertTrue(res.shouldTriggerBlock)
+        assertEquals(GuardApp.THREADS, res.triggeredApp)
+        assertEquals(60_000L, res.triggeredCooldownRemainingMs)
+    }
 }
