@@ -94,7 +94,7 @@ class MainActivity : Activity() {
     // ---------- 1. Apple HIG 首頁 ----------
 
     private fun buildAppleHome() {
-        val col = Ui.page(this, "小工具箱", back = false, subtitle = "你的個人工具，一個地方全部搞定")
+        val col = Ui.page(this, "小工具箱", back = false, subtitle = "個人小工具中樞")
         val styleGroup = Ui.group(this, col, "介面風格", null)
         styleGroup.add(Ui.padded(this, Ui.themeSwitcher(this, activeTheme) { switchTheme(it) }, h = 12, vert = 10), inset = 0)
         appleList = Ui.group(this, col, "功能", null)

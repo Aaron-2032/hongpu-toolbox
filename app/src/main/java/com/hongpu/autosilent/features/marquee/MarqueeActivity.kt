@@ -36,19 +36,22 @@ class MarqueeActivity : Activity() {
         super.onCreate(savedInstanceState)
         val c = this
         nudge = MarqueeStore.nudge(c)
-        val col = Ui.page(this, "桌面跑馬燈", subtitle = "桌面上會捲動的文字。每個跑馬燈各自設定；螢幕關閉或鎖定時自動暫停")
+        val col = Ui.page(this, "桌面跑馬燈", subtitle = "桌面捲動文字與夜間提醒")
 
-        listGroup = Ui.group(c, col, "桌面上的跑馬燈", "點一下編輯。也可以直接點桌面上的跑馬燈，或長按它 →「設定」。")
+        listGroup = Ui.group(c, col, "桌面上的跑馬燈", info = "• 點一下項目可編輯；也可直接點桌面跑馬燈或長按 →「設定」。\n• 若無法自動加入，可長按桌面空白處 → 小工具 → 小工具箱 → 桌面跑馬燈，放好後可長按拉寬拉高。\n• 螢幕關閉或鎖定時自動暫停捲動。")
         listBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         listGroup.card.addView(listBox)
 
-        val ga = Ui.group(c, col, null, "或長按桌面空白處 → 小工具 → 小工具箱 → 桌面跑馬燈。放好後可以長按拉寬、拉高。")
+        val ga = Ui.group(c, col, null)
         ga.add(Ui.actionRow(c, "把跑馬燈加到桌面", Ui.blue(c), R.drawable.ic_plus) { pin() }.view)
 
         // 省電與常駐通知
-        val gs = Ui.group(c, col, "捲動與耗電",
-            "跑馬燈要靠一個常駐服務持續重畫，Android 規定要顯示通知（已設為最低重要性，收在靜音通知）。" +
-                "不想看到 →「隱藏常駐通知」把「跑馬燈捲動」類別關掉，服務照常運作。若捲動偶爾停住，把電池用量設成「不受限制」。只用靜態模式完全不耗電。")
+        val gs = Ui.group(
+            c, col, "捲動與耗電",
+            info = "• 跑馬燈靠常駐服務持續重畫，Android 規定須顯示通知（已設為最低重要性）。\n" +
+                "• 不想看到可點「隱藏常駐通知」關閉「跑馬燈捲動」類別，服務照常運作。\n" +
+                "• 若捲動偶爾停住，請將電池用量設成「不受限制」；僅用靜態模式則完全不耗電。",
+        )
         batteryPill = Ui.pill(c)
         gs.add(Ui.row(c, R.drawable.ic_battery, Ui.green(c), "電池用量不受限制", null, batteryPill, chevron = true) { openBattery() }.view)
         gs.add(Ui.row(c, R.drawable.ic_bell, Ui.red(c), "隱藏常駐通知", null, chevron = true) {
@@ -59,8 +62,10 @@ class MarqueeActivity : Activity() {
         }.view)
 
         // 夜間提醒
-        val gn = Ui.group(c, col, "夜間提醒",
-            "在指定時間內，每隔幾分鐘提醒你該睡了。只有螢幕亮著時才會跳出 —— 睡著後螢幕熄掉就不會吵醒你。")
+        val gn = Ui.group(
+            c, col, "夜間提醒",
+            info = "• 在指定時間內每隔幾分鐘提醒你該睡了。\n• 只在螢幕亮著時才顯示，睡著後螢幕熄掉不會吵醒你。",
+        )
         val nsw = Ui.switch(c) { on -> setNudge(nudge.copy(enabled = on)); if (on) askNotifIfNeeded(); syncNudge() }
         Ui.setChecked(nsw, nudge.enabled)
         gn.add(Ui.row(c, R.drawable.ic_moon, Ui.indigo(c), "開啟夜間提醒", null, nsw).view)
@@ -82,7 +87,7 @@ class MarqueeActivity : Activity() {
                 override fun afterTextChanged(e: Editable?) { setNudge(nudge.copy(message = e.toString().ifBlank { "該睡了" })) }
             })
         }))
-        nudgeBox.addView(switchRow("懸浮橫條", "蓋在正在用的 App 上方", nudge.showOverlay) {
+        nudgeBox.addView(switchRow("懸浮橫條", "顯示於畫面最上層", nudge.showOverlay) {
             setNudge(nudge.copy(showOverlay = it)); if (it && !Settings.canDrawOverlays(c)) openOverlay()
         })
         overlayPill = Ui.pill(c)

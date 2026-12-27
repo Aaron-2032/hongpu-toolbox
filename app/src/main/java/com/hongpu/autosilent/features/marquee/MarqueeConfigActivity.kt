@@ -37,9 +37,9 @@ class MarqueeConfigActivity : Activity() {
 
     private fun build() {
         val c = this
-        val col = Ui.page(this, "跑馬燈設定", subtitle = "每個桌面跑馬燈都可以有自己的樣式")
+        val col = Ui.page(this, "跑馬燈設定", subtitle = "自訂樣式與速度")
 
-        val gp = Ui.group(c, col, "預覽", "與桌面上的樣子、速度相同。")
+        val gp = Ui.group(c, col, "預覽", info = "• 與桌面上的外觀與捲動速度相同。")
         preview = MarqueePreview(c).apply {
             val (w, h) = MarqueeStore.sizePx(c, id); widgetW = w; widgetH = h
             setPadding(Ui.dp(c, 14), Ui.dp(c, 14), Ui.dp(c, 14), Ui.dp(c, 14))
@@ -48,7 +48,7 @@ class MarqueeConfigActivity : Activity() {
         gp.card.addView(preview)
 
         // 內容
-        val gt = Ui.group(c, col, "內容", "一行一項。跑馬燈模式會用分隔符號把各行接成一整條；靜態模式保留換行。表情符號會以彩色顯示。")
+        val gt = Ui.group(c, col, "內容", info = "• 一行一項。\n• 跑馬燈模式會以分隔符號接成一整條；靜態模式保留換行。\n• 表情符號以彩色顯示。")
         gt.add(Ui.field(c, "在這裡輸入要顯示的文字").apply {
             setText(cfg.text); minLines = 2; maxLines = 8
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -92,7 +92,7 @@ class MarqueeConfigActivity : Activity() {
         gf.add(MqUi.slider(c, "內距", 0, 48, cfg.paddingDp, { "$it dp" }) { set(cfg.copy(paddingDp = it)) }, Ui.dp(c, 16))
 
         // 行為
-        val gb = Ui.group(c, col, "行為", "流暢度是全部跑馬燈共用；越流暢越耗電。螢幕關閉或鎖定時捲動會完全停止。")
+        val gb = Ui.group(c, col, "行為", info = "• 捲動流暢度為全部跑馬燈共用，越流暢越耗電。\n• 螢幕關閉或鎖定時會完全停止捲動。")
         gb.add(switchRow("點一下小工具開啟設定", null, cfg.tapToConfig) { set(cfg.copy(tapToConfig = it)) })
         gb.add(MqUi.labeled(c, "捲動流暢度", Ui.segmented(c, MqMath.FPS_LEVELS.map { it.first to "${it.second} ${it.first}fps" },
             MqMath.FPS_LEVELS.minByOrNull { kotlin.math.abs(it.first - MarqueeStore.fps(c)) }!!.first) { MarqueeStore.setFps(c, it) }), Ui.dp(c, 16))
@@ -100,7 +100,7 @@ class MarqueeConfigActivity : Activity() {
         // 套用到其他跑馬燈
         val others = MarqueeStore.ids(c).filter { it != id }
         if (others.isNotEmpty()) {
-            val go = Ui.group(c, col, null, "把目前的樣式（不含文字）套用到桌面上其他 ${others.size} 個跑馬燈。")
+            val go = Ui.group(c, col, "批次套用", info = "• 將目前樣式（不含文字內容）套用到桌面上其他 ${others.size} 個跑馬燈。")
             go.add(Ui.actionRow(c, "樣式套用到其他跑馬燈", Ui.blue(c), R.drawable.ic_copy) {
                 save(close = false)
                 others.forEach { o -> MarqueeStore.save(c, o, cfg.copy(text = MarqueeStore.load(c, o).text)); MarqueeWidgets.pushStill(c, o) }

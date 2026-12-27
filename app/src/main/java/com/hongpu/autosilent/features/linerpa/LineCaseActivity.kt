@@ -48,7 +48,7 @@ class LineCaseActivity : Activity() {
         ga.add(Ui.row(c, R.drawable.ic_link, Ui.green(c), "回傳 Webhook／重試", chevron = false) { upload() }.view)
         ga.add(Ui.row(c, R.drawable.ic_text, Ui.orange(c), "重新命名聊天室", chevron = true) { rename() }.view)
 
-        val gf = Ui.group(c, col, "附件", "從 LINE 存到手機的標單、Excel、圖片，可以用「加入手機剛下載的附件」掛進來（系統檔案選擇器，不需要存取全部檔案的權限）。")
+        val gf = Ui.group(c, col, "附件", info = "• 從 LINE 存到手機的標單、Excel、圖片，可用下方按鈕透過系統檔案選擇器掛進來，不需要存取全部檔案的權限。\n• 點一下附件可開啟，長按可移除。")
         attHost = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         gf.add(attHost)
         gf.add(Ui.actionRow(c, "加入手機剛下載的附件", Ui.blue(c), R.drawable.ic_plus) { pick() }.view)
@@ -82,7 +82,7 @@ class LineCaseActivity : Activity() {
         attHost.removeAllViews()
         if (cs.attachments.isEmpty()) attHost.addView(Ui.row(this, null, 0, "沒有附件").view)
         cs.attachments.forEach { a ->
-            attHost.addView(Ui.row(this, R.drawable.ic_download, Ui.blue(this), a.name, CaseFormat.size(a.size) + " · 點一下開啟，長按移除", chevron = true) { open(a) }.view.apply {
+            attHost.addView(Ui.row(this, R.drawable.ic_download, Ui.blue(this), a.name, CaseFormat.size(a.size) + " · 點開／長按移除", chevron = true) { open(a) }.view.apply {
                 setOnLongClickListener { removeAttachment(a); true }
             })
         }

@@ -1,6 +1,7 @@
 package com.hongpu.autosilent.update
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -58,7 +59,19 @@ class UpdateCard {
     private fun showIdle(t: String, d: String?, btn: String = "檢查更新", highlight: Boolean = false) {
         titleView.text = t
         subView.text = d ?: ""
+        subView.maxLines = 1
+        subView.ellipsize = android.text.TextUtils.TruncateAt.END
         subView.visibility = if (d.isNullOrEmpty()) View.GONE else View.VISIBLE
+        subView.setOnClickListener {
+            val inf = latest ?: return@setOnClickListener
+            if (inf.changelog.isNotBlank()) {
+                AlertDialog.Builder(a)
+                    .setTitle("v${inf.versionName} 更新內容")
+                    .setMessage(inf.changelog)
+                    .setPositiveButton("知道了", null)
+                    .show()
+            }
+        }
         actionView.text = if (actionSuffix.isEmpty()) btn else "$btn $actionSuffix"
         actionView.isEnabled = true; actionView.alpha = 1f
         highlightBadge?.invoke(highlight)
@@ -84,7 +97,7 @@ class UpdateCard {
                 r.onSuccess { info ->
                     if (Updater.isNewer(info)) {
                         latest = info
-                        showIdle("有新版本 v${info.versionName}", info.changelog, "更新", highlight = true)
+                        showIdle("有新版本 v${info.versionName}", "點此查看更新內容", "更新", highlight = true)
                     } else {
                         latest = null
                         val idleTitle = if (highlightBadge != null) "小工具箱 v${BuildConfig.VERSION_NAME}" else "v${BuildConfig.VERSION_NAME}"

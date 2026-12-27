@@ -65,7 +65,7 @@ class LibraryQrActivity : Activity() {
     private fun buildUi() {
         val c = this
         val theme = ThemePrefs.get(c)
-        val col = Ui.page(c, "台大圖書館入館", subtitle = "點一下產生 60 秒入館 QR，同時調到最亮；刷進後回到自動亮度")
+        val col = Ui.page(c, "台大圖書館入館", subtitle = "60 秒入館 QR 與自動調亮")
 
         // QR 顯示框：固定純白底、黑字，三種風格都好掃
         qrBox = FrameLayout(c).apply {
@@ -93,7 +93,7 @@ class LibraryQrActivity : Activity() {
             topMargin = Ui.dp(c, 14)
         })
 
-        val g1 = Ui.group(c, col, "圖書館連結", "從 LINE 的台大圖書館選單複製「入館 QR」連結，整串貼上即可，會自動擷取 ID。連結只存在這支手機。")
+        val g1 = Ui.group(c, col, "圖書館連結", info = "• 從 LINE 的台大圖書館選單複製「入館 QR」連結，整串貼上即可，會自動擷取 ID。\n• 連結僅存於這支手機本機。")
         linkStatus = Ui.value(c)
         g1.add(Ui.row(c, R.drawable.ic_library_qr, Ui.teal(c), "目前連結", null, linkStatus).view)
         linkField = Ui.field(c, "貼上連結或 lineid").apply {
@@ -109,24 +109,18 @@ class LibraryQrActivity : Activity() {
         }.view, Ui.dp(c, 16))
         linkMsg = g1.footerView ?: Ui.text(c, "", 13f, Ui.label2(c)).apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 7), Ui.dp(c, 16), 0); col.addView(this) }
 
-        val g2 = Ui.group(c, col, "桌面小工具", "加到桌面後，在圖書館閘門前點一下小工具，就會產生入館 QR 並調到最亮。")
+        val g2 = Ui.group(c, col, "桌面小工具", info = "• 第一次請先於上方貼上 LINE 台大圖書館入館 QR 連結並儲存。\n• 加入桌面小工具後，在閘門前點一下即可產生 QR 並調到最亮。\n• 刷進後按「刷完切回自動亮度」，或等 60 秒到期自動切回自動亮度。")
         g2.add(Ui.actionRow(c, "加到手機桌面", Ui.blue(c), R.drawable.ic_plus) { pinWidget() }.view, Ui.dp(c, 16))
 
-        val g3 = Ui.group(c, col, "自動調亮",
-            "開啟「修改系統設定」權限後，點桌面小工具會把系統亮度調到最亮，60 秒到期、關螢幕或按「刷完切回自動亮度」時自動回到自動亮度。沒開權限時，全螢幕 QR 頁仍會用視窗亮度調到最亮，離開就自動恢復。")
+        val g3 = Ui.group(
+            c, col, "自動調亮",
+            info = "• 開啟「修改系統設定」權限後，點桌面小工具會把系統亮度調到最亮。\n• 60 秒到期、關螢幕或按「刷完切回自動亮度」時會自動切回自動亮度。\n• 未開權限時，全螢幕 QR 頁仍會自動以視窗亮度調最亮。",
+        )
         permPill = Ui.pill(c)
         permRow = Ui.row(c, R.drawable.ic_sun, Ui.orange(c), "自動調亮權限", null, permPill)
         g3.add(permRow.view)
         permBtn = Ui.primaryButton(c, "開啟自動調亮權限") { openWriteSettings() }
         g3.add(Ui.padded(c, permBtn, h = 12, vert = 10), inset = 0)
-
-        val g4 = Ui.group(c, col, "使用方式", null)
-        listOf(
-            "第一次：在 LINE 台大圖書館選單取得入館 QR 連結，貼到上方並儲存",
-            "把「台大圖書館入館」小工具加到桌面",
-            "閘門前點小工具：產生 QR 並調最亮，把桌面 QR 對準掃描器",
-            "刷進後按「刷完切回自動亮度」，或等 60 秒到期自動回到自動亮度",
-        ).forEachIndexed { i, s -> g4.add(Ui.row(c, null, 0, "${i + 1}. $s").also { it.title.textSize = 15f }.view, Ui.dp(c, 16)) }
     }
 
     override fun onResume() {
@@ -182,7 +176,7 @@ class LibraryQrActivity : Activity() {
         linkStatus.text = if (id.isEmpty()) "未設定" else "已設定 ${LibraryQrParser.mask(id)}"
         val ok = LibraryBrightnessController.canWrite(this)
         Ui.setPill(permPill, if (ok) "已開啟" else "未開啟", if (ok) Ui.green(this) else Ui.orange(this))
-        Ui.setSubtitle(permRow, if (ok) "桌面小工具可以自動調最亮並切回自動" else "尚未允許，桌面小工具只能更新 QR")
+        Ui.setSubtitle(permRow, if (ok) "支援小工具自動調亮" else "點下方按鈕開啟")
         permBtn.text = if (ok) "查看權限設定" else "開啟自動調亮權限"
     }
 

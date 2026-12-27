@@ -45,7 +45,7 @@ class AutoSilentActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val c = this
-        val col = Ui.page(this, "自動靜音", subtitle = "只切換鈴聲，不開勿擾；鬧鐘照常會響")
+        val col = Ui.page(this, "自動靜音", subtitle = "定時切換鈴聲，不開勿擾")
 
         // 目前狀態
         val gs = Ui.group(c, col, "目前狀態", null)
@@ -56,7 +56,7 @@ class AutoSilentActivity : Activity() {
         nextRow = Ui.row(c, R.drawable.ic_alarm, Ui.orange(c), "下次排程", null); gs.add(nextRow.view)
 
         // 排程
-        val g1 = Ui.group(c, col, "排程", "週六、週日早上不自動恢復響鈴。")
+        val g1 = Ui.group(c, col, "排程", info = "• 僅切換鈴聲模式，不開啟勿擾；鬧鐘照常會響。\n• 週六、週日早上不自動恢復響鈴。")
         enableSwitch = Ui.switch(c) { on ->
             AutoSilentPrefs.setEnabled(c, on); AutoSilent.scheduleAll(c)
             if (on) AutoSilent.reconcile(c)
@@ -77,7 +77,7 @@ class AutoSilentActivity : Activity() {
         g1.add(ringRow.view)
 
         // 藍牙耳機
-        val g2 = Ui.group(c, col, "藍牙耳機", "靜音期間戴上藍牙耳機就切回一般鈴聲，斷線再回到靜音。手錶、手環不會觸發；平日早上恢復響鈴後不再作用。")
+        val g2 = Ui.group(c, col, "藍牙耳機", info = "• 靜音期間戴上藍牙耳機就切回一般鈴聲，斷線再回到靜音。\n• 手錶、手環不會觸發；平日早上恢復響鈴後不再作用。")
         btSwitch = Ui.switch(c) { on ->
             AutoSilentPrefs.setBtOverride(c, on)
             if (on) { AutoSilent.reconcile(c); askBtPermission() }
@@ -87,11 +87,11 @@ class AutoSilentActivity : Activity() {
         btValue = Ui.value(c)
         btRow = Ui.row(c, R.drawable.ic_bluetooth, Ui.blue(c), "耳機", null, btValue); g2.add(btRow.view)
         btPermPill = Ui.pill(c)
-        btPermRow = Ui.row(c, R.drawable.ic_lock, Ui.orange(c), "附近的裝置權限", "沒有它就收不到耳機連線通知", btPermPill, chevron = true) { askBtPermission(true) }
+        btPermRow = Ui.row(c, R.drawable.ic_lock, Ui.orange(c), "附近的裝置權限", "點此允許", btPermPill, chevron = true) { askBtPermission(true) }
         g2.add(btPermRow.view)
 
         // 權限
-        val g3 = Ui.group(c, col, "權限", "「靜音權限」在系統裡叫「勿擾存取權」，本 App 只用它切靜音，不會開啟勿擾。")
+        val g3 = Ui.group(c, col, "權限", info = "• 「靜音權限」在系統裡叫「勿擾存取權」，本 App 只用它切靜音，不會開啟勿擾。\n• 精準鬧鐘與不受限制背景執行可確保排程準時觸發。")
         permPill = Ui.pill(c)
         g3.add(Ui.row(c, R.drawable.ic_bell_off, Ui.red(c), "靜音權限", null, permPill, chevron = true) {
             safeStart(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
@@ -167,17 +167,17 @@ class AutoSilentActivity : Activity() {
 
         // 狀態
         ringerValue.text = AutoSilent.ringerName(AutoSilent.currentRinger(c))
-        Ui.setSubtitle(ringerRow, if (AutoSilent.dndActive(c)) "系統顯示勿擾中（部分手機會與靜音連動，屬正常）" else null)
+        Ui.setSubtitle(ringerRow, if (AutoSilent.dndActive(c)) "系統同步顯示勿擾" else null)
         val q = AutoSilent.isQuietNow(c)
         val btNow = BtAudio.connected(c)
         val tc = AutoSilent.timeCtx(c)
         val window = "${t(AutoSilentPrefs.silentHour(c), AutoSilentPrefs.silentMinute(c))}–${t(AutoSilentPrefs.ringHour(c), AutoSilentPrefs.ringMinute(c))}"
         when {
             !on -> { Ui.setPill(quietPill, "未啟用", Ui.gray(c)); Ui.setSubtitle(quietRow, null) }
-            !q -> { Ui.setPill(quietPill, "未進行", Ui.gray(c)); Ui.setSubtitle(quietRow, "目前不在靜音期間") }
-            btNow && AutoSilentPrefs.btOverride(c) -> { Ui.setPill(quietPill, "進行中", Ui.indigo(c)); Ui.setSubtitle(quietRow, "藍牙耳機連線中，暫時恢復鈴聲") }
+            !q -> { Ui.setPill(quietPill, "未進行", Ui.gray(c)); Ui.setSubtitle(quietRow, "未在時段內") }
+            btNow && AutoSilentPrefs.btOverride(c) -> { Ui.setPill(quietPill, "進行中", Ui.indigo(c)); Ui.setSubtitle(quietRow, "耳機連線中，暫時響鈴") }
             tc.inWindow -> { Ui.setPill(quietPill, "進行中", Ui.indigo(c)); Ui.setSubtitle(quietRow, window) }
-            else -> { Ui.setPill(quietPill, "進行中", Ui.indigo(c)); Ui.setSubtitle(quietRow, "延續中（早上不自動恢復）") }
+            else -> { Ui.setPill(quietPill, "進行中", Ui.indigo(c)); Ui.setSubtitle(quietRow, "延續中") }
         }
         nextRow.view.visibility = if (on) View.VISIBLE else View.GONE
         Ui.setSubtitle(nextRow, buildString {

@@ -35,26 +35,37 @@ class LineRpaActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val c = this
-        val col = Ui.page(this, "LINE 抓取", subtitle = "從 LINE 聊天室抓訊息與附件（標單、Excel、圖片），整理後交給 AI 或回傳雲端")
+        val col = Ui.page(this, "LINE 抓取", subtitle = "擷取對話與附件交給 AI")
 
         // ---- 權限 ----
-        val gp = Ui.group(c, col, "權限",
-            "三星 One UI 7（Android 15）：如果無障礙開關是灰色不能開，請到「應用程式資訊」→ 右上角 ⋮ →「允許受限設定」，再回來開啟。")
+        val gp = Ui.group(
+            c, col, "權限",
+            info = "• 無障礙服務（必要）：用於讀取 LINE 聊天室畫面並自動往上捲動。\n" +
+                "• 通知讀取（選用）：即時記錄 LINE 新訊息通知。\n" +
+                "• 三星 One UI 7（Android 15）若無障礙開關為灰色，請點「允許受限設定」進應用程式資訊 → 右上角 ⋮ →「允許受限設定」後再回來開啟。",
+        )
         accPill = Ui.pill(c)
-        accRow = Ui.row(c, R.drawable.ic_touch, Ui.blue(c), "無障礙服務（必要）", "讀取 LINE 畫面並自動往上捲動", accPill, chevron = true) {
+        accRow = Ui.row(c, R.drawable.ic_touch, Ui.blue(c), "無障礙服務", "必要", accPill, chevron = true) {
             openSafe(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         gp.add(accRow.view)
         notifPill = Ui.pill(c)
-        notifRow = Ui.row(c, R.drawable.ic_bell, Ui.orange(c), "通知讀取（選用）", "即時記錄 LINE 新訊息通知", notifPill, chevron = true) { openNotifAccess() }
+        notifRow = Ui.row(c, R.drawable.ic_bell, Ui.orange(c), "通知讀取", "選用", notifPill, chevron = true) { openNotifAccess() }
         gp.add(notifRow.view)
-        gp.add(Ui.row(c, R.drawable.ic_lock, Ui.gray(c), "允許受限設定", "開啟本 App 的「應用程式資訊」", chevron = true) {
+        gp.add(Ui.row(c, R.drawable.ic_lock, Ui.gray(c), "允許受限設定", "應用程式資訊", chevron = true) {
             openSafe(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }.view)
 
         // ---- 抓取方式 ----
-        val gc = Ui.group(c, col, "抓取方式",
-            "在 LINE 聊天室往下拉快速設定，點「抓取 LINE 對話」即可。懸浮鈕只在 LINE 畫面顯示，可拖曳移動，不需要「顯示在其他應用程式上層」權限。")
+        val gc = Ui.group(
+            c, col, "抓取方式",
+            info = "• 步驟 1：開啟無障礙服務，並加入快速設定磚（或開懸浮鈕）。\n" +
+                "• 步驟 2：打開 LINE 聊天室，下拉狀態列點「抓取 LINE 對話」或點懸浮鈕。\n" +
+                "• 步驟 3：系統會自動往上捲動抓取，完成時震動提示。\n" +
+                "• 步驟 4：標單／Excel／圖片可在 LINE 長按 → 分享 → 選「小工具箱（LINE 抓取）」。\n" +
+                "• 步驟 5：在紀錄頁一鍵複製、分享給 Grok 或回傳 Webhook。\n" +
+                "• 懸浮鈕只在 LINE 畫面顯示，可拖曳，不需懸浮視窗權限。",
+        )
         gc.add(Ui.row(c, R.drawable.ic_plus, Ui.indigo(c), "加入快速設定磚", "「抓取 LINE 對話」", chevron = true) { addTile() }.view)
         floatSw = Ui.switch(c) { on -> LineRpa.setFloatEnabled(c, on); LineRpaAccessibilityService.refreshFloat() }
         gc.add(Ui.row(c, R.drawable.ic_download, Ui.blue(c), "懸浮抓取鈕", "只在 LINE 前景顯示", floatSw).view)
@@ -64,7 +75,7 @@ class LineRpaActivity : Activity() {
         col.addView(statusText)
 
         // ---- 通知 ----
-        val gn = Ui.group(c, col, "通知即時記錄（選用）", "留空＝全部記錄；填「明光, 採購」只記錄名稱含這些字的聊天室。只讀通知內容，不會點開、回覆或清除。")
+        val gn = Ui.group(c, col, "通知即時記錄", info = "• 白名單留空＝全部記錄；填關鍵字（逗號分隔）只記錄名稱符合的聊天室。\n• 僅讀取通知文字，不會點開、回覆或清除通知。")
         notifSw = Ui.switch(c) { on ->
             LineRpa.setNotifEnabled(c, on)
             if (on && !LineRpa.notificationAccessOn(c)) { Ui.toast(c, "請允許「小工具箱」讀取通知"); openNotifAccess() }
@@ -77,8 +88,10 @@ class LineRpaActivity : Activity() {
         }.view, Ui.dp(c, 16))
 
         // ---- Webhook ----
-        val gw = Ui.group(c, col, "雲端回傳（Webhook）",
-            "以 multipart/form-data 送出：payload 欄位為 JSON，每個附件一個 files 欄位。只接受 https，網址與 Token 只存在這支手機。")
+        val gw = Ui.group(
+            c, col, "雲端回傳（Webhook）",
+            info = "• 以 multipart/form-data 送出：payload 欄位為 JSON，每個附件一個 files 欄位。\n• 僅接受 https，網址與 Token 只存於本機。",
+        )
         urlField = Ui.field(c, "https://…").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; setSingleLine(); setText(LineRpa.webhookUrl(c))
         }
@@ -103,29 +116,22 @@ class LineRpaActivity : Activity() {
         col.addView(hookMsg)
 
         // ---- 最近抓取紀錄 ----
-        listGroup = Ui.group(c, col, "最近抓取紀錄", "最多保留最近 100 筆，只存在這支手機的 App 私有空間。")
+        listGroup = Ui.group(c, col, "最近抓取紀錄", info = "• 最多保留最近 100 筆，僅存於本機 App 私有空間。")
         listHost = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         listGroup.add(listHost)
 
         // ---- 診斷 ----
-        val gd = Ui.group(c, col, "LINE 畫面結構診斷",
-            "LINE 改版抓不到訊息時使用：按「匯出」後回到 LINE 聊天室抓取一次，就會同時存下畫面結構，再回來分享給我們對齊。遮罩會把文字換成 [text:12] 這種長度標記。")
+        val gd = Ui.group(
+            c, col, "畫面結構診斷",
+            info = "• LINE 改版抓不到訊息時使用：按「匯出」後回 LINE 抓取一次即會存下畫面結構，再回來分享除錯。\n• 開啟遮罩會將文字替換為 [text:長度] 保護隱私。",
+        )
         maskSw = Ui.switch(c) { on -> LineRpa.setMaskDump(c, on) }
         gd.add(Ui.row(c, R.drawable.ic_lock, Ui.indigo(c), "遮罩敏感文字", null, maskSw).view)
-        gd.add(Ui.actionRow(c, "匯出 LINE 畫面結構（下次抓取時）", Ui.blue(c)) {
+        gd.add(Ui.actionRow(c, "下次抓取時匯出結構", Ui.blue(c)) {
             LineRpa.setDumpNext(c, true); Ui.toast(c, "請回到 LINE 聊天室，點快速設定磚或懸浮鈕抓取一次")
         }.view, Ui.dp(c, 16))
-        dumpRow = Ui.actionRow(c, "分享最近一次畫面結構", Ui.blue(c)) { shareDump() }
+        dumpRow = Ui.actionRow(c, "分享最近一次結構", Ui.blue(c)) { shareDump() }
         gd.add(dumpRow.view, Ui.dp(c, 16))
-
-        val gu = Ui.group(c, col, "使用方式", null)
-        listOf(
-            "開啟無障礙服務，並加入快速設定磚（或開懸浮鈕）",
-            "打開 LINE 客戶聊天室，下拉狀態列點「抓取 LINE 對話」",
-            "會自動往上捲動抓取，完成時震動提示",
-            "標單、Excel、圖片：在 LINE 長按 → 分享 → 選「小工具箱（LINE 抓取）」",
-            "在紀錄裡一鍵複製、分享給 Grok，或回傳 Webhook",
-        ).forEachIndexed { i, s -> gu.add(Ui.row(c, null, 0, "${i + 1}. $s").also { it.title.textSize = 15f }.view, Ui.dp(c, 16)) }
     }
 
     override fun onResume() { super.onResume(); refresh() }
@@ -133,8 +139,8 @@ class LineRpaActivity : Activity() {
     private fun refresh() {
         val c = this
         val acc = LineRpa.accessibilityOn(c)
-        if (acc) { Ui.setPill(accPill, "已開啟", Ui.green(c)); Ui.setSubtitle(accRow, "讀取 LINE 畫面並自動往上捲動") }
-        else { Ui.setPill(accPill, "未開啟", Ui.orange(c)); Ui.setSubtitle(accRow, "點此開啟「小工具箱 LINE 抓取」", Ui.orange(c)) }
+        if (acc) { Ui.setPill(accPill, "已開啟", Ui.green(c)); Ui.setSubtitle(accRow, "運作中") }
+        else { Ui.setPill(accPill, "未開啟", Ui.orange(c)); Ui.setSubtitle(accRow, "點此開啟", Ui.orange(c)) }
         val na = LineRpa.notificationAccessOn(c)
         Ui.setPill(notifPill, if (na) "已允許" else "未允許", if (na) Ui.green(c) else Ui.gray(c))
         Ui.setChecked(floatSw, LineRpa.floatEnabled(c))

@@ -31,21 +31,21 @@ data class Feature(
 
 object Features {
     val all: List<Feature> = listOf(
-        Feature(R.drawable.ic_bell_off, R.color.sys_indigo, "自動靜音", "每晚自動靜音，平日早上恢復響鈴",
+        Feature(R.drawable.ic_bell_off, R.color.sys_indigo, "自動靜音", "晚間自動靜音，平日恢復",
             AutoSilentActivity::class.java) { AutoSilent.summary(it) },
-        Feature(R.drawable.ic_headset, R.color.sys_green, "耳機語音切歌", "長按左耳機說歌名，Spotify 立刻播放",
+        Feature(R.drawable.ic_headset, R.color.sys_green, "耳機語音切歌", "耳機語音點歌與讀訊",
             SpotifyActivity::class.java) { Spotify.summary(it) },
-        Feature(R.drawable.ic_nfc, R.color.sys_blue, "碰一下開官網", "NFC 名片，附 QR Code",
+        Feature(R.drawable.ic_nfc, R.color.sys_blue, "碰一下開官網", "NFC 名片與 QR Code",
             NfcCardActivity::class.java) { NfcCard.summary(it) },
-        Feature(R.drawable.ic_text, R.color.sys_orange, "桌面跑馬燈", "桌面上一行會捲動的文字",
+        Feature(R.drawable.ic_text, R.color.sys_orange, "桌面跑馬燈", "桌面捲動文字與夜間提醒",
             MarqueeActivity::class.java) { MarqueeStore.summary(it) },
-        Feature(R.drawable.ic_chat, R.color.sys_green, "LINE 抓取", "抓 LINE 客戶訊息與附件，交給 AI 或回傳雲端",
+        Feature(R.drawable.ic_chat, R.color.sys_green, "LINE 抓取", "擷取對話與附件交給 AI",
             LineRpaActivity::class.java) { LineRpa.summary(it) },
-        Feature(R.drawable.ic_library_qr, R.color.sys_teal, "台大圖書館入館", "桌面點一下產生入館 QR 並調最亮，刷進後回到自動亮度",
+        Feature(R.drawable.ic_library_qr, R.color.sys_teal, "台大圖書館入館", "一鍵產生入館 QR 與調亮",
             com.hongpu.autosilent.features.library.LibraryQrActivity::class.java) { com.hongpu.autosilent.features.library.LibraryQrPrefs.summary(it) },
-        Feature(R.drawable.ic_touch, R.color.sys_red, "防無意識滑動", "IG／Threads／YouTube／貓咪大戰爭，可選開啟就擋或滿時阻擋",
+        Feature(R.drawable.ic_touch, R.color.sys_red, "防無意識滑動", "開就擋或滿時互動阻擋",
             com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java) { com.hongpu.autosilent.features.scrollguard.ScrollGuardPrefs.summary(it) },
-        Feature(R.drawable.ic_bank, R.color.sys_indigo, "小工具總開關", "平常開啟；用銀行、支付等 App 前關閉暫停，用完切回開啟恢復",
+        Feature(R.drawable.ic_bank, R.color.sys_indigo, "小工具總開關", "一鍵或自動暫停協助工具",
             com.hongpu.autosilent.features.bankmode.BankModeActivity::class.java) { com.hongpu.autosilent.features.bankmode.BankMode.summary(it) },
     )
 }

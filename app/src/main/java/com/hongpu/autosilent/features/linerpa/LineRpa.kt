@@ -61,9 +61,9 @@ object LineRpa {
     }
 
     fun summary(c: Context): String = when {
-        !accessibilityOn(c) -> "從 LINE 抓訊息與附件，交給 AI 或回傳雲端"
+        !accessibilityOn(c) -> "尚未開啟無障礙"
         else -> Store.list(c).firstOrNull()?.let { "最近：${it.chat.ifEmpty { "LINE 對話" }} · ${CaseFormat.ago(System.currentTimeMillis() - it.updatedAt)}" }
-            ?: "已開啟・在 LINE 下拉快速設定點「抓取 LINE 對話」"
+            ?: "已開啟・待命抓取"
     }
 
     // ---------- 本地記錄庫 ----------

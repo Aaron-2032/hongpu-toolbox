@@ -89,7 +89,7 @@ class NameCardActivity : Activity() {
             if (theme == AppTheme.BRUTAL) background = Ui.brutalDotBg(c) else setBackgroundColor(bg)
         }
         root.addView(tv("碰一下，或掃 QR Code", 24f, fg, bold = true))
-        root.addView(tv("請對方把手機背面，靠在你手機背面中間", 16f, fg2).apply { setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 12)) })
+        root.addView(tv("背面中間靠近，或掃碼", 15f, fg2).apply { setPadding(0, Ui.dp(c, 4), 0, Ui.dp(c, 12)) })
 
         // 切換：正式版（給客戶，沒有 IG）／含 IG（朋友）
         fun opt(t: String, ig: Boolean) = tv(t, 16f, fg, bold = true).apply {
@@ -137,11 +137,14 @@ class NameCardActivity : Activity() {
         }
         root.addView(nfcBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(c, 8) })
 
-        val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, Ui.dp(c, 16), 0, 0) }
-        row.addView(AntennaView(c), LinearLayout.LayoutParams(Ui.dp(c, 70), Ui.dp(c, 110)))
-        row.addView(tv("感應位置：手機背面中間（相機下方）\n三星手機的 NFC 天線在背面中央\niPhone 請用「頂端背面」靠近\niPhone 會跳出通知，點一下即可開啟", 14f, fg2).apply {
-            gravity = Gravity.START; setPadding(Ui.dp(c, 12), 0, 0, 0)
-        })
+        val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, Ui.dp(c, 12), 0, 0) }
+        row.addView(tv("感應位置：手機背面中間", 14f, fg2))
+        row.addView(Ui.infoButton(
+            c, "感應位置說明",
+            "• 感應位置：手機背面中間（相機下方）。\n" +
+                "• 三星手機的 NFC 天線在背面中央。\n" +
+                "• iPhone 請用「頂端背面」靠近，跳出通知後點一下即可開啟。",
+        ))
         root.addView(row)
 
         val closeBtn = tv("結束名片模式", 18f, when (theme) {

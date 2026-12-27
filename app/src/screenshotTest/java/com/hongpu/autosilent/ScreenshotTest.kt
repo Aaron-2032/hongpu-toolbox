@@ -264,4 +264,23 @@ class ScreenshotTest {
         }
         com.hongpu.autosilent.features.bankmode.BankMode.prefs(app).edit().putBoolean("on", false).putBoolean("auto_paused", false).apply()
     }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun allPagesV228() {
+        val app = RuntimeEnvironment.getApplication()
+        val themes = listOf(
+            "apple" to com.hongpu.autosilent.core.AppTheme.APPLE,
+            "swiss" to com.hongpu.autosilent.core.AppTheme.SWISS,
+            "brutal" to com.hongpu.autosilent.core.AppTheme.BRUTAL,
+        )
+        for ((n, t) in themes) {
+            com.hongpu.autosilent.core.ThemePrefs.set(app, t)
+            shoot("v228_home_$n", MainActivity::class.java)
+            shoot("v228_autosilent_$n", AutoSilentActivity::class.java)
+            shoot("v228_spotify_$n", SpotifyActivity::class.java)
+            shoot("v228_nfc_$n", NfcCardActivity::class.java)
+            shoot("v228_marquee_$n", MarqueeActivity::class.java)
+            shoot("v228_linerpa_$n", com.hongpu.autosilent.features.linerpa.LineRpaActivity::class.java)
+            shoot("v228_library_$n", com.hongpu.autosilent.features.library.LibraryQrActivity::class.java)
+        }
+    }
 }

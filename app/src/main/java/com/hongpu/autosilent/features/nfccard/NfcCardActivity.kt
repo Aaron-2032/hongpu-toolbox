@@ -26,16 +26,16 @@ class NfcCardActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val c = this
-        val col = Ui.page(this, "碰一下開官網", subtitle = "對方手機一碰就開你的網址；沒有 NFC 的手機可掃 QR Code")
+        val col = Ui.page(this, "碰一下開官網", subtitle = "NFC 感應或掃 QR 開啟網址")
 
         col.addView(Ui.primaryButton(c, "開啟名片模式") { startActivity(Intent(c, NameCardActivity::class.java)) })
 
-        val g0 = Ui.group(c, col, "分享", "計數只記在這支手機。")
+        val g0 = Ui.group(c, col, "分享", info = "• 分享計數僅記錄在這支手機本機。")
         countValue = Ui.value(c)
         g0.add(Ui.row(c, R.drawable.ic_touch, Ui.blue(c), "已分享", null, countValue).view)
         g0.add(Ui.actionRow(c, "計數歸零", Ui.red(c), R.drawable.ic_refresh) { NfcCard.resetTaps(c); refresh() }.view)
 
-        val g1 = Ui.group(c, col, "NFC", null)
+        val g1 = Ui.group(c, col, "NFC", info = "• 保持螢幕亮起並解鎖（名片模式會自動保持亮著）。\n• 讓對方手機背面碰你手機背面中間，停 1～2 秒。\n• iPhone 請用頂端背面靠近，跳出通知後點一下開啟；Android 會直接開瀏覽器。\n• 讀不到時，可請對方掃描名片模式中的 QR Code。")
         nfcPill = Ui.pill(c)
         nfcRow = Ui.row(c, R.drawable.ic_nfc, Ui.blue(c), "NFC 狀態", null, nfcPill, chevron = true) {
             try { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) }
@@ -65,17 +65,11 @@ class NfcCardActivity : Activity() {
             setPadding(Ui.dp(c, 16), Ui.dp(c, 7), Ui.dp(c, 16), 0); col.addView(this)
         }
 
-        val g3 = Ui.group(c, col, "快速開啟",
-            "也可以在快速設定面板加入「名片模式」方塊（鎖定畫面也能一鍵打開），或長按 App 圖示。")
-        g3.add(Ui.row(c, R.drawable.ic_plus, Ui.indigo(c), "在桌面加上「名片模式」捷徑", chevron = true) { pinShortcut() }.view)
-
-        val g4 = Ui.group(c, col, "使用方式", null)
-        listOf(
-            "保持螢幕亮起並解鎖（名片模式會自動保持亮著）",
-            "讓對方手機背面碰你手機背面中間，停 1～2 秒",
-            "iPhone 會跳出通知，點一下即可開啟；Android 直接開瀏覽器",
-            "讀不到時，請對方用相機掃 QR Code",
-        ).forEachIndexed { i, s -> g4.add(Ui.row(c, null, 0, "${i + 1}. $s").also { it.title.textSize = 15f }.view, Ui.dp(c, 16)) }
+        val g3 = Ui.group(
+            c, col, "快速開啟",
+            info = "• 也可在快速設定面板加入「名片模式」方塊（鎖定畫面也能一鍵打開），或長按 App 圖示開啟。",
+        )
+        g3.add(Ui.row(c, R.drawable.ic_plus, Ui.indigo(c), "加到桌面捷徑", chevron = true) { pinShortcut() }.view)
     }
 
     override fun onResume() { super.onResume(); refresh() }

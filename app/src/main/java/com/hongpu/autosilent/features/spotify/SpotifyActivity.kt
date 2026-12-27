@@ -56,10 +56,10 @@ class SpotifyActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val c = this
-        val col = Ui.page(this, "耳機語音切歌", subtitle = "長按或點三下左耳機，說出歌名，Spotify 立刻播放")
+        val col = Ui.page(this, "耳機語音切歌", subtitle = "耳機語音點歌與讀訊回覆")
 
         // 狀態總覽
-        val g1 = Ui.group(c, col, "狀態", "設好以上三項後，長按左耳機（語音助理）就會出現點歌畫面。鎖定中也能用。")
+        val g1 = Ui.group(c, col, "狀態", info = "• 設好語音助理、麥克風與 Spotify 連結後，長按左耳機即可點歌。\n• 鎖定畫面下也能使用。\n• 需網路與 Spotify Premium；Spotify 未播放時加入待播會改為直接播放。")
         assistPill = Ui.pill(c)
         assistRow = Ui.row(c, R.drawable.ic_assistant, Ui.indigo(c), "預設語音助理", null, assistPill, chevron = true) { Assistant.openSettings(c) }
         g1.add(assistRow.view)
@@ -75,18 +75,22 @@ class SpotifyActivity : Activity() {
         col.addView(Ui.primaryButton(c, "測試語音切歌") { startActivity(Intent(c, SpotifyVoiceActivity::class.java)) })
 
         // 預設助理
-        val g2 = Ui.group(c, col, "第 1 步・設為預設語音助理",
-            "在「數位助理應用程式」選「小工具箱」。之後耳機長按左耳（語音助理）就會開啟點歌。若第一次長按出現「選擇應用程式」，請選小工具箱並按「一律」。")
+        val g2 = Ui.group(
+            c, col, "預設語音助理",
+            info = "• 在「數位助理應用程式」選擇「小工具箱」。\n• 之後長按左耳（語音助理）就會開啟點歌。\n• 若第一次長按出現「選擇應用程式」，請選小工具箱並按「一律」。",
+        )
         g2.add(Ui.actionRow(c, "設為手機預設語音助理", Ui.blue(c), R.drawable.ic_assistant) { Assistant.openSettings(c) }.view)
 
         // 點左耳三下（攔截上一首）
-        val gt = Ui.group(c, col, "觸發方式・點左耳三下（攔截上一首）",
-            "設定步驟：\n" +
-                "1. 小米耳機 App →「耳機操作」，把左耳「點三下」設成「上一首（Previous song）」\n" +
-                "2. 開啟「顯示在其他應用程式上層」，並用電腦執行一次上面的 ADB 授權指令（也可用 Shizuku 授權）\n" +
-                "3. 開啟「通知讀取權限」（下方「騎車語音讀訊與回覆」那一列，和 LINE 抓取共用）\n" +
-                "4. 打開上面的開關\n" +
-                "只在連著藍牙耳機時攔截「上一首」，其他按鍵照常給 Spotify；長按語音助理也照樣能用。")
+        val gt = Ui.group(
+            c, col, "點左耳三下",
+            info = "設定步驟：\n" +
+                "1. 在耳機 App 把左耳「點三下」設成「上一首（Previous song）」。\n" +
+                "2. 開啟「顯示在其他應用程式上層」，並以電腦 ADB（或 Shizuku）執行一次授權指令。\n" +
+                "3. 開啟下方「通知讀取權限」（與 LINE 抓取共用）。\n" +
+                "4. 開啟上方開關。\n" +
+                "• 僅在藍牙耳機連線時攔截「上一首」，其餘按鍵與長按助理照常運作。",
+        )
         tapSwitch = Ui.switch(c) { on -> onTapToggle(on) }
         gt.add(Ui.row(c, R.drawable.ic_touch, Ui.pink(c), "點左耳三下開始點歌", null, tapSwitch).view)
         permPill = Ui.pill(c)
@@ -107,11 +111,14 @@ class SpotifyActivity : Activity() {
         gt.add(lastRow.view)
 
         // Spotify 開發者設定
-        val g3 = Ui.group(c, col, "第 2 步・建立 Spotify 個人應用（免費，一次就好）",
-            "1. 用電腦或手機開啟 developer.spotify.com/dashboard，用你的 Spotify 帳號登入\n" +
-                "2. 按「Create app」：名稱隨意（例如「小工具箱」），Redirect URI 貼上下面這串\n" +
-                "3. API 勾選「Web API」，同意條款後儲存\n" +
-                "4. 進入 Settings，複製「Client ID」貼到下方")
+        val g3 = Ui.group(
+            c, col, "Spotify 個人應用",
+            info = "建立步驟（免費，一次即可）：\n" +
+                "1. 開啟 developer.spotify.com/dashboard 並登入你的 Spotify 帳號。\n" +
+                "2. 點「Create app」，名稱隨意，Redirect URI 貼上此頁複製的網址。\n" +
+                "3. API 勾選「Web API」，同意條款後儲存。\n" +
+                "4. 進入 Settings，複製「Client ID」貼到下方「連結帳號」。",
+        )
         g3.add(Ui.row(c, R.drawable.ic_link, Ui.teal(c), "開啟 Spotify Dashboard", chevron = true) {
             try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developer.spotify.com/dashboard"))) } catch (_: Exception) {}
         }.view)
@@ -123,7 +130,7 @@ class SpotifyActivity : Activity() {
         g3.add(uriRow.view)
 
         // Client ID + 登入
-        val g4 = Ui.group(c, col, "第 3 步・連結", "Client ID 與登入資料只存在這支手機，不會上傳到任何地方。")
+        val g4 = Ui.group(c, col, "連結帳號", info = "• Client ID 與登入資料僅存於本機，不會上傳至任何伺服器。")
         idField = Ui.field(c, "貼上 Client ID（32 碼）").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             setSingleLine(); setText(Spotify.clientId(c))
@@ -147,14 +154,16 @@ class SpotifyActivity : Activity() {
         buildLibrarySection(col)
 
         // 收音方式
-        val gs = Ui.group(c, col, "收音", "開啟後可以慢慢說、中間停頓也沒關係，講「OK」才開始執行（「好」不算，「好久不見」不會被切斷）。也可以直接按畫面上的「說完了，立即執行」。最長約 45 秒。")
+        val gs = Ui.group(c, col, "收音", info = "• 開啟後可慢慢說、中間停頓，講「OK」才開始執行（「好」不算，不會切斷歌名）。\n• 也可直接點畫面上的「說完了，立即執行」；最長約 45 秒。")
         val stopSw = Ui.switch(c) { on -> VoicePrefs.setStopWord(c, on) }
         Ui.setChecked(stopSw, VoicePrefs.stopWord(c))
-        gs.add(Ui.row(c, R.drawable.ic_mic, Ui.orange(c), "說完 OK 才結束收音", "例：「晴天 OK」；停頓太久會自動結束", stopSw).view)
+        gs.add(Ui.row(c, R.drawable.ic_mic, Ui.orange(c), "說完 OK 才結束收音", "例：「晴天 OK」", stopSw).view)
 
         // AI 語意辨識（選填）
-        val ga = Ui.group(c, col, "AI 語意辨識（選填）",
-            "關閉時用內建快速規則（不需金鑰、最快）。開啟後可以說得更隨意，例如「來點適合下雨騎車聽的歌」。AI 沒回應或出錯時會自動改用內建規則。金鑰只存在這支手機，不會上傳到其他地方。")
+        val ga = Ui.group(
+            c, col, "AI 語意辨識",
+            info = "• 關閉時用內建快速規則（免金鑰、最快）。\n• 開啟後可用更自然口語點歌（例：「來點適合下雨騎車聽的歌」）；AI 無回應時會自動退回內建規則。\n• API 金鑰只存於本機。",
+        )
         val prov = VoicePrefs.provider(c)
         ga.add(Ui.padded(c, Ui.segmented(c, VoicePrefs.Provider.values().map { it to it.label }, prov) { p ->
             VoicePrefs.setProvider(c, p); refreshAi()
@@ -178,24 +187,28 @@ class SpotifyActivity : Activity() {
 
         buildVoiceMsgSection(col)
 
-        val g5 = Ui.group(c, col, "說法範例", null)
-        listOf("晴天" to "直接說歌名：加入待播序列（預設，不會馬上切歌）",
-            "馬上播 晴天" to "「馬上／立刻／現在／直接 播」才會立即切歌",
-            "換成運動歌單" to "先找你自己的歌單（可關掉「只播我的清單」改搜公開歌單）", "播放 2026" to "自訂語音關鍵字：直接播放對應的清單",
-            "聽周杰倫的歌" to "播放這位歌手",
-            "下一首／上一首／暫停／繼續" to "控制播放", "播放粉紅法拉利" to "「播放／我要聽／幫我放」會自動忽略，一樣加入待播",
-            "開隨機／關隨機" to "播到一半也可以開或關隨機播放（關閉隨機、取消隨機、不要隨機…）",
-            "關隨機播 2026／開隨機播按讚" to "先調隨機，再播放清單或已按讚的歌曲",
-            "從頭播／從頭播 2026" to "這首回到 0:00；帶清單時從清單第 1 首開始",
-            "單曲循環／清單循環／關閉循環" to "設定循環模式",
-            "剛才的訊息是什麼／剛剛誰傳訊息" to "唸出最新一則訊息（需開「騎車語音讀訊與回覆」）",
-            "剛才的 IG 訊息是什麼／LINE 有什麼新訊息" to "只唸某個 App（IG、LINE＝賴、Messenger、Threads＝脆、Gmail、簡訊）",
-            "最近三則 IG 訊息／剛剛小明傳了什麼" to "一次唸最多 5 則；也可以指定人",
-            "回他 我十分鐘後到" to "回覆剛剛唸的那則：先唸草稿，說「送出」才發送，說「取消」或沒回應就不送",
-            "回 IG 我在騎車等一下回／回覆小明 我到門口了" to "指定 App 或人回覆")
-            .forEach { (a, b) -> g5.add(Ui.row(c, null, 0, "「$a」", b).view, Ui.dp(c, 16)) }
-        col.addView(Ui.text(c, "需要網路與 Spotify Premium。Spotify 沒在播放時，加入待播會改為直接播放；完全沒開時會自動開啟它再播放（鎖定中會改為請你解鎖）。", 13f, Ui.label2(c))
-            .apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 20), Ui.dp(c, 16), 0) })
+        val examplesText = "【點歌與清單】\n" +
+            "• 「晴天」：加入待播序列（預設不馬上切歌）\n" +
+            "• 「馬上播 晴天」：立即切歌播放\n" +
+            "• 「換成運動歌單」／「播放 2026」：播放個人清單或自訂關鍵字\n" +
+            "• 「聽周杰倫的歌」：播放歌手\n\n" +
+            "【播放控制】\n" +
+            "• 「下一首／上一首／暫停／繼續」\n" +
+            "• 「開隨機／關隨機」／「關隨機播 2026」\n" +
+            "• 「從頭播」／「單曲循環／清單循環／關閉循環」\n\n" +
+            "【語音讀訊與回覆】\n" +
+            "• 「剛才的訊息是什麼」／「剛才的 IG 訊息是什麼」\n" +
+            "• 「最近三則 IG 訊息」／「剛剛小明傳了什麼」\n" +
+            "• 「回他 我十分鐘後到」（先唸草稿，說「送出」才發送）\n\n" +
+            "• 需網路與 Spotify Premium；鎖定時若未開啟 Spotify 會提示解鎖。"
+        val g5 = Ui.group(c, col, "說法範例", info = examplesText)
+        g5.add(Ui.actionRow(c, "查看全部語音指令範例", Ui.blue(c), R.drawable.ic_text) {
+            android.app.AlertDialog.Builder(c)
+                .setTitle("語音指令範例")
+                .setMessage(examplesText)
+                .setPositiveButton("知道了", null)
+                .show()
+        }.view)
     }
 
     override fun onResume() {
@@ -225,13 +238,17 @@ class SpotifyActivity : Activity() {
 
     private fun buildVoiceMsgSection(col: LinearLayout) {
         val c = this
-        val g = Ui.group(c, col, "騎車語音讀訊與回覆",
-            "點三下／長按耳機後說「剛才的 IG 訊息是什麼」就會用耳機唸出；說「回他 我十分鐘後到」會先唸草稿，你說「送出」才會發送，說「取消」、聽不清楚或 8 秒沒回應都不會送。訊息內容只暫存在這支手機（最多 30 則），不會上傳。")
+        val g = Ui.group(
+            c, col, "騎車語音讀訊與回覆",
+            info = "• 觸發後說「剛才的 IG 訊息是什麼」會由耳機唸出。\n" +
+                "• 說「回他 …」會先唸草稿，你說「送出」才發送；說「取消」或 8 秒未回應則不送出。\n" +
+                "• 訊息僅暫存於本機（最多 30 則），不會上傳。",
+        )
         notifPill = Ui.pill(c)
         g.add(Ui.row(c, R.drawable.ic_bell, Ui.red(c), "通知讀取權限", "與 LINE 抓取共用", notifPill, chevron = true) {
             try { startActivity(com.hongpu.autosilent.features.voicemsg.RecentNotifications.settingsIntent()) } catch (_: Exception) { Ui.toast(c, "請到 設定 → 通知 → 裝置與應用程式通知 開啟小工具箱") }
         }.view)
-        val gApps = Ui.group(c, col, "要唸的 App", "只會唸已勾選 App 的新訊息；關閉的 App 也會從暫存中刪除。")
+        val gApps = Ui.group(c, col, "要唸的 App", info = "• 只會唸已勾選 App 的新訊息；關閉的 App 也會從暫存清除。")
         com.hongpu.autosilent.features.voicemsg.NotifApp.values().forEach { app ->
             val sw = Ui.switch(c) { on -> com.hongpu.autosilent.features.voicemsg.RecentNotifications.setAppEnabled(c, app.key, on) }
             Ui.setChecked(sw, com.hongpu.autosilent.features.voicemsg.RecentNotifications.isAppEnabled(c, app.key))
@@ -310,8 +327,10 @@ class SpotifyActivity : Activity() {
 
     private fun buildLibrarySection(col: LinearLayout) {
         val c = this
-        val g = Ui.group(c, col, "個人歌庫與清單優先搜尋",
-            "說歌名時先在「已按讚的歌曲」與勾選的清單裡找（同音錯字、英文拼法也找得到），找不到才搜尋整個 Spotify。資料只存在這支手機。")
+        val g = Ui.group(
+            c, col, "個人歌庫優先搜尋",
+            info = "• 說歌名時優先在「已按讚的歌曲」與勾選的清單裡比對（支援同音字與英文拼法），找不到才搜尋整個 Spotify。\n• 歌庫快取僅存於本機。",
+        )
         likedSw = Ui.switch(c) { on -> LibraryStore.update(c) { it.copy(includeLikedSongs = on) } }
         g.add(Ui.row(c, R.drawable.ic_music, Ui.pink(c), "優先搜尋「已按讚的歌曲」", null, likedSw).view)
         likedAliasRow = Ui.row(c, R.drawable.ic_mic, Ui.orange(c), "「已按讚的歌曲」語音關鍵字", "未設定（點一下設定）", chevron = true) {
@@ -324,15 +343,23 @@ class SpotifyActivity : Activity() {
         syncRow = Ui.row(c, R.drawable.ic_refresh, Ui.blue(c), "同步我的歌庫與清單", "尚未同步") { startSync(manual = true) }
         g.add(syncRow.view)
 
-        plHeader = Ui.text(c, "", 13f, Ui.label2(c)).apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 26), Ui.dp(c, 16), Ui.dp(c, 7)) }
-        col.addView(plHeader)
+        plHeader = Ui.text(c, "", 13f, Ui.label2(c))
+        val plHdrRow = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(c, 16), Ui.dp(c, 18), Ui.dp(c, 6), Ui.dp(c, 2))
+            addView(plHeader, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Ui.infoButton(
+                c, "我的播放清單",
+                "• 右側開關＝納入優先搜歌（下次同步後生效）。\n• 點清單名稱可設定語音關鍵字（逗號分隔，例如「2026, 年度」），之後說「播放 2026」就會直接播放該清單。",
+            ))
+        }
+        col.addView(plHdrRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         plBox = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             background = Ui.cardBg(c); clipToOutline = true
         }
         col.addView(plBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        col.addView(Ui.text(c, "開關＝納入優先搜歌（下次同步後生效）。點清單名稱可設定語音關鍵字，用逗號分隔，例如「2026, 年度」，之後說「播放 2026」就會直接播這個清單。", 13f, Ui.label2(c))
-            .apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 7), Ui.dp(c, 16), 0) })
     }
 
     private fun refreshLibrary() {
