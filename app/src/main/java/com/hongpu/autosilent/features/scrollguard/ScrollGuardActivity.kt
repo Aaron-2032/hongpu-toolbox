@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Switch
@@ -14,16 +15,15 @@ import com.hongpu.autosilent.core.Ui
 import com.hongpu.autosilent.features.bankmode.BankMode
 import com.hongpu.autosilent.features.linerpa.LineRpaAccessibilityService
 
-/** 「防無意識滑動」設定頁（完整套用 Apple／瑞士／粗獷三種風格）。 */
+/** 「防無意識滑動」設定頁（各 App 獨立設定開啟就跳出或滿 N 分鐘跳出，完整支援 Apple／瑞士／粗獷三種風格）。 */
 class ScrollGuardActivity : Activity() {
     private lateinit var masterSw: Switch
     private lateinit var a11yPill: TextView
     private lateinit var a11yRow: Ui.Row
     private lateinit var overlayPill: TextView
     private lateinit var overlayRow: Ui.Row
-    private lateinit var igSw: Switch
-    private lateinit var threadsSw: Switch
-    private lateinit var ytSw: Switch
+    private val appSwitches = HashMap<GuardApp, Switch>()
+    private val appRows = HashMap<GuardApp, Ui.Row>()
     private lateinit var marqueeEdit: EditText
     private lateinit var phraseEdit: EditText
     private lateinit var textMsg: TextView
@@ -39,7 +39,7 @@ class ScrollGuardActivity : Activity() {
     private fun buildUi() {
         val c = this
         val cfg = ScrollGuardPrefs.load(c)
-        val col = Ui.page(c, "防無意識滑動", subtitle = "只擋滑動與看影片，不擋發文、打字與傳訊息")
+        val col = Ui.page(c, "防無意識滑動", subtitle = "各 App 可獨立設為「開啟就跳出」或「使用滿 N 分鐘後跳出」")
 
         // 1. 主開關與權限
         val g0 = Ui.group(c, col, "開關與權限",
@@ -52,7 +52,7 @@ class ScrollGuardActivity : Activity() {
             ScrollGuardRuntime.onConfigChanged(c)
             refresh()
         }
-        g0.add(Ui.row(c, R.drawable.ic_touch, Ui.orange(c), "啟用防無意識滑動", "預設關閉，開啟後滿時自動彈出跑馬燈阻擋", masterSw).view)
+        g0.add(Ui.row(c, R.drawable.ic_touch, Ui.orange(c), "啟用防無意識滑動", "預設關閉，開啟後依各 App 規則彈出跑馬燈阻擋", masterSw).view)
 
         a11yPill = Ui.pill(c)
         a11yRow = Ui.row(c, R.drawable.ic_apps, Ui.blue(c), "無障礙服務", null, a11yPill, chevron = true) {
@@ -70,24 +70,45 @@ class ScrollGuardActivity : Activity() {
         }
         g0.add(overlayRow.view)
 
-        // 2. 監控對象
-        val gApps = Ui.group(c, col, "監控的 App",
-            "打字（鍵盤出現）、IG/Threads 私訊或發文編輯、YouTube 上傳／留言時自動暫停計時。離開超過 60 秒自動歸零。")
-        igSw = Ui.switch(c) { on -> ScrollGuardPrefs.setWatchApp(c, GuardApp.INSTAGRAM, on) }
-        threadsSw = Ui.switch(c) { on -> ScrollGuardPrefs.setWatchApp(c, GuardApp.THREADS, on) }
-        ytSw = Ui.switch(c) { on -> ScrollGuardPrefs.setWatchApp(c, GuardApp.YOUTUBE, on) }
-        gApps.add(Ui.row(c, R.drawable.ic_apps, Ui.pink(c), "Instagram", "只擋主頁滑動與 Reels，不擋私訊／發文", igSw).view)
-        gApps.add(Ui.row(c, R.drawable.ic_chat, Ui.indigo(c), "Threads", "只擋動態滑動與看片，不擋發文／回覆", threadsSw).view)
-        gApps.add(Ui.row(c, R.drawable.ic_music, Ui.red(c), "YouTube", "只擋看影片與 Shorts，不擋留言／上傳", ytSw).view)
+        // 2. 四個監控 App（各自獨立開關＋觸發時機）
+        val gApps = Ui.group(c, col, "監控 App 與觸發時機",
+            "「開就擋」一打開就跳出阻擋（解鎖放行 3／5 分鐘）；IG／Threads／YouTube 計時模式只計滑動與看影片，打字、私訊、發文時暫停；貓咪大戰爭（台／日／英版）計時模式依停留前景時間累計。離開超過 60 秒自動重置。")
 
-        // 3. 觸發時間與阻擋方式
-        val gTime = Ui.group(c, col, "觸發時間", "累計滑動或看影片達指定時間就彈出跑馬燈阻擋（預設 3 分鐘）。")
-        val timeSeg = Ui.segmented(c, ScrollGuardConfig.LIMIT_OPTIONS.map { it to "${it}分" }, cfg.limitMinutes) { m ->
-            ScrollGuardPrefs.setLimitMinutes(c, m)
-            ScrollGuardRuntime.onConfigChanged(c)
+        val appVisuals = listOf(
+            Triple(GuardApp.INSTAGRAM, R.drawable.ic_apps, Ui.pink(c)),
+            Triple(GuardApp.THREADS, R.drawable.ic_chat, Ui.indigo(c)),
+            Triple(GuardApp.YOUTUBE, R.drawable.ic_music, Ui.red(c)),
+            Triple(GuardApp.BATTLE_CATS, R.drawable.ic_touch, Ui.orange(c)),
+        )
+        val limitOpts = ScrollGuardConfig.LIMIT_OPTIONS.map { it to ScrollGuardConfig.limitShortLabel(it) }
+
+        for ((app, icon, tint) in appVisuals) {
+            val sw = Ui.switch(c) { on ->
+                ScrollGuardPrefs.setWatchApp(c, app, on)
+                ScrollGuardRuntime.onConfigChanged(c)
+                refreshAppRow(app)
+            }
+            appSwitches[app] = sw
+            val row = Ui.row(c, icon, tint, app.label, "", sw)
+            appRows[app] = row
+
+            val seg = Ui.segmented(c, limitOpts, cfg.limitMinutesFor(app)) { mins ->
+                ScrollGuardPrefs.setAppLimitMinutes(c, app, mins)
+                ScrollGuardRuntime.onConfigChanged(c)
+                refreshAppRow(app)
+            }
+            // 6 個選項並排：調精巧字級與單行不折行，三種風格都整齊不裁切
+            compactSegment(seg)
+
+            val block = LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(row.view)
+                addView(Ui.padded(c, seg, h = 10, vert = 6))
+            }
+            gApps.add(block, inset = 0)
         }
-        gTime.add(Ui.padded(c, timeSeg, h = 12, vert = 10), inset = 0)
 
+        // 3. 互動阻擋方式
         val gMode = Ui.group(c, col, "互動阻擋方式",
             "預設三種輪流交替：長按不放（10→20→30 秒遞增，離開 15 分鐘歸零）→ 手打清醒句（禁止貼上，可選續看 3/5 分鐘）→ 心算挑戰（連答 3 題）。")
         val modeSeg = Ui.segmented(c, BlockMode.values().map { it to it.shortLabel }, cfg.mode) { m ->
@@ -96,16 +117,17 @@ class ScrollGuardActivity : Activity() {
         }
         gMode.add(Ui.padded(c, modeSeg, h = 12, vert = 10), inset = 0)
 
-        // 4. 自訂文字
-        val gText = Ui.group(c, col, "自訂跑馬燈與清醒句", null)
-        marqueeEdit = Ui.field(c, "跑馬燈提示文字").apply { setText(cfg.marqueeText) }
+        // 4. 自訂跑馬燈與清醒句
+        val gText = Ui.group(c, col, "自訂跑馬燈與清醒句",
+            "跑馬燈留空時會自動依 App 與模式顯示貼合提示（例如「確定現在要打開貓咪大戰爭嗎？」）；填入文字則一律顯示你的自訂內容。")
+        marqueeEdit = Ui.field(c, "留空＝依 App 自動顯示智慧提示").apply { setText(cfg.customMarqueeText) }
         phraseEdit = Ui.field(c, "手打清醒句").apply { setText(cfg.phraseText); setSingleLine() }
-        gText.add(Ui.row(c, null, 0, "頂部跑馬燈文字").view, Ui.dp(c, 16))
+        gText.add(Ui.row(c, null, 0, "頂部跑馬燈文字（選填）").view, Ui.dp(c, 16))
         gText.add(marqueeEdit, Ui.dp(c, 16))
         gText.add(Ui.row(c, null, 0, "模式 2 手打清醒句").view, Ui.dp(c, 16))
         gText.add(phraseEdit, Ui.dp(c, 16))
         gText.add(Ui.actionRow(c, "儲存文字設定", Ui.blue(c)) {
-            ScrollGuardPrefs.setMarqueeText(c, marqueeEdit.text.toString())
+            ScrollGuardPrefs.setCustomMarqueeText(c, marqueeEdit.text.toString())
             ScrollGuardPrefs.setPhraseText(c, phraseEdit.text.toString())
             textMsg.text = "已儲存"
             textMsg.setTextColor(Ui.green(c))
@@ -146,6 +168,20 @@ class ScrollGuardActivity : Activity() {
         gStat.add(Ui.row(c, R.drawable.ic_refresh, Ui.blue(c), "解鎖續看次數", null, statUnlocked).view)
     }
 
+    private fun compactSegment(vg: ViewGroup) {
+        val padH = Ui.dp(this, 2)
+        for (i in 0 until vg.childCount) {
+            val child = vg.getChildAt(i)
+            if (child is TextView) {
+                child.textSize = 12f
+                child.maxLines = 1
+                child.setPadding(padH, child.paddingTop, padH, child.paddingBottom)
+            } else if (child is ViewGroup) {
+                compactSegment(child)
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         refresh()
@@ -154,13 +190,22 @@ class ScrollGuardActivity : Activity() {
     private fun hasA11y(): Boolean =
         LineRpaAccessibilityService.instance != null || BankMode.a11yEnabled(this)
 
+    private fun refreshAppRow(app: GuardApp) {
+        val cfg = ScrollGuardPrefs.load(this)
+        val row = appRows[app] ?: return
+        val on = cfg.isWatching(app)
+        val sub = if (!on) "已關閉監控" else "目前：${ScrollGuardConfig.limitFullLabel(cfg.limitMinutesFor(app))}"
+        Ui.setSubtitle(row, sub)
+    }
+
     private fun refresh() {
         val c = this
         val cfg = ScrollGuardPrefs.load(c)
         Ui.setChecked(masterSw, cfg.enabled)
-        Ui.setChecked(igSw, cfg.watchInstagram)
-        Ui.setChecked(threadsSw, cfg.watchThreads)
-        Ui.setChecked(ytSw, cfg.watchYoutube)
+        for (app in GuardApp.values()) {
+            appSwitches[app]?.let { Ui.setChecked(it, cfg.isWatching(app)) }
+            refreshAppRow(app)
+        }
 
         val a11yOk = hasA11y()
         Ui.setPill(a11yPill, if (a11yOk) "已開啟" else "未開啟", if (a11yOk) Ui.green(c) else Ui.red(c))

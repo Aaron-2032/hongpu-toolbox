@@ -2,14 +2,58 @@ package com.hongpu.autosilent.features.scrollguard
 
 import java.util.Random
 
-/** 防無意識滑動監控的目標 App。 */
-enum class GuardApp(val pkg: String, val label: String, val prefKey: String) {
-    INSTAGRAM("com.instagram.android", "Instagram", "watch_ig"),
-    THREADS("com.instagram.barcelona", "Threads", "watch_threads"),
-    YOUTUBE("com.google.android.youtube", "YouTube", "watch_yt");
+/** 防無意識滑動監控的目標 App（支援單一或多語系 package name）。 */
+enum class GuardApp(
+    val packages: List<String>,
+    val label: String,
+    val watchPrefKey: String,
+    val limitPrefKey: String,
+    val defaultLimitMinutes: Int,
+    /** 遊戲類 App 沒有系統捲動事件，若設為 N 分鐘模式時直接以停留前景時間累計。 */
+    val countForegroundDirectly: Boolean,
+) {
+    INSTAGRAM(
+        packages = listOf("com.instagram.android"),
+        label = "Instagram",
+        watchPrefKey = "watch_ig",
+        limitPrefKey = "limit_ig",
+        defaultLimitMinutes = 3,
+        countForegroundDirectly = false,
+    ),
+    THREADS(
+        packages = listOf("com.instagram.barcelona"),
+        label = "Threads",
+        watchPrefKey = "watch_threads",
+        limitPrefKey = "limit_threads",
+        defaultLimitMinutes = 3,
+        countForegroundDirectly = false,
+    ),
+    YOUTUBE(
+        packages = listOf("com.google.android.youtube"),
+        label = "YouTube",
+        watchPrefKey = "watch_yt",
+        limitPrefKey = "limit_yt",
+        defaultLimitMinutes = 3,
+        countForegroundDirectly = false,
+    ),
+    BATTLE_CATS(
+        packages = listOf(
+            "jp.co.ponos.battlecatstw", // 台版（主要）
+            "jp.co.ponos.battlecats",   // 日版
+            "jp.co.ponos.battlecatsen", // 英文版
+        ),
+        label = "貓咪大戰爭",
+        watchPrefKey = "watch_battlecats",
+        limitPrefKey = "limit_battlecats",
+        defaultLimitMinutes = 0, // 預設開啟就跳出
+        countForegroundDirectly = true,
+    );
+
+    val pkg: String get() = packages.first()
 
     companion object {
-        fun fromPackage(pkg: String?): GuardApp? = values().firstOrNull { it.pkg == pkg }
+        fun fromPackage(pkg: String?): GuardApp? =
+            if (pkg == null) null else values().firstOrNull { pkg in it.packages }
     }
 }
 
@@ -32,27 +76,40 @@ enum class ActiveBlockType(val title: String) {
     MATH("心算挑戰");
 }
 
-/** 設定值（純資料）。 */
+/** 設定值（純資料）：每個 App 各自獨立開關與觸發分鐘數（0 = 開啟就跳出）。 */
 data class ScrollGuardConfig(
     val enabled: Boolean = false,
-    val watchInstagram: Boolean = true,
-    val watchThreads: Boolean = true,
-    val watchYoutube: Boolean = true,
-    val limitMinutes: Int = 3,
+    val watchedApps: Set<GuardApp> = GuardApp.values().toSet(),
+    val appLimitMinutes: Map<GuardApp, Int> = GuardApp.values().associateWith { it.defaultLimitMinutes },
     val mode: BlockMode = BlockMode.ROTATE,
-    val marqueeText: String = DEFAULT_MARQUEE,
+    /** 空字串表示使用系統智慧預設跑馬燈；有值時一律顯示使用者自訂文案。 */
+    val customMarqueeText: String = "",
     val phraseText: String = DEFAULT_PHRASE,
 ) {
-    fun enabledApps(): Set<GuardApp> = buildSet {
-        if (watchInstagram) add(GuardApp.INSTAGRAM)
-        if (watchThreads) add(GuardApp.THREADS)
-        if (watchYoutube) add(GuardApp.YOUTUBE)
-    }
+    fun isWatching(app: GuardApp): Boolean = app in watchedApps
+    fun limitMinutesFor(app: GuardApp): Int = (appLimitMinutes[app] ?: app.defaultLimitMinutes).coerceAtLeast(0)
 
     companion object {
+        const val IMMEDIATE = 0
+        const val DEFAULT_GRANT_MINUTES = 3
         const val DEFAULT_MARQUEE = "你已經無意識滑超過 3 分鐘了 ・ 先停一下，想想原本要幹嘛"
         const val DEFAULT_PHRASE = "我確定要再滑三分鐘"
-        val LIMIT_OPTIONS = listOf(1, 2, 3, 5, 10)
+        val LIMIT_OPTIONS = listOf(0, 1, 2, 3, 5, 10)
+
+        fun limitShortLabel(minutes: Int): String = if (minutes <= 0) "開就擋" else "${minutes}分"
+        fun limitFullLabel(minutes: Int): String = if (minutes <= 0) "開啟就跳出" else "使用滿 $minutes 分鐘後跳出"
+    }
+}
+
+/** 跑馬燈文案智慧適配（純邏輯）。 */
+object MarqueeTextLogic {
+    fun resolve(config: ScrollGuardConfig, app: GuardApp?, immediate: Boolean): String {
+        val custom = config.customMarqueeText.trim()
+        if (custom.isNotEmpty()) return custom
+        if (app == null) return ScrollGuardConfig.DEFAULT_MARQUEE
+        if (immediate) return "先停一下！確定現在要打開${app.label}嗎？ ・ 想想原本要幹嘛"
+        val mins = config.limitMinutesFor(app).coerceAtLeast(1)
+        return "你已經在${app.label}無意識滑超過 $mins 分鐘了 ・ 先停一下，想想原本要幹嘛"
     }
 }
 
@@ -74,7 +131,9 @@ enum class ScreenActivity {
     PASSIVE_BROWSE,
 }
 
-/** 區分「無意識滑動／看影片」與「發文／傳訊息／輸入中」。 */
+data class Classification(val app: GuardApp?, val activity: ScreenActivity)
+
+/** 區分「無意識滑動／看影片／遊戲前景」與「發文／傳訊息／輸入中」。 */
 object ContextClassifier {
     private val IG_PAUSE_TOKENS = listOf(
         "direct", "inbox", "thread_composer", "row_thread_composer", "message_list",
@@ -102,11 +161,17 @@ object ContextClassifier {
         "video_player", "next_gen_watch", "youtube_player", "player_fragment"
     )
 
-    fun classify(ctx: ScreenContext, enabledApps: Set<GuardApp>): ScreenActivity {
-        if (!ctx.screenInteractive || ctx.masterPaused) return ScreenActivity.OUTSIDE
-        val app = GuardApp.fromPackage(ctx.packageName) ?: return ScreenActivity.OUTSIDE
-        if (app !in enabledApps) return ScreenActivity.OUTSIDE
-        if (ctx.imeVisible || ctx.editableFocused) return ScreenActivity.PAUSED_CREATING_OR_MESSAGING
+    fun classifyWithApp(ctx: ScreenContext, enabledApps: Set<GuardApp>): Classification {
+        if (!ctx.screenInteractive || ctx.masterPaused) return Classification(null, ScreenActivity.OUTSIDE)
+        val app = GuardApp.fromPackage(ctx.packageName) ?: return Classification(null, ScreenActivity.OUTSIDE)
+        if (app !in enabledApps) return Classification(null, ScreenActivity.OUTSIDE)
+
+        // 遊戲類 App 直接以停留前景判定，不做社交 App 的私訊／發文排除
+        if (app.countForegroundDirectly) {
+            return Classification(app, ScreenActivity.ACTIVE_VIDEO)
+        }
+
+        if (ctx.imeVisible || ctx.editableFocused) return Classification(app, ScreenActivity.PAUSED_CREATING_OR_MESSAGING)
 
         val haystacks = buildList {
             ctx.className?.lowercase()?.let { add(it) }
@@ -116,30 +181,40 @@ object ContextClassifier {
             GuardApp.INSTAGRAM -> IG_PAUSE_TOKENS
             GuardApp.THREADS -> THREADS_PAUSE_TOKENS
             GuardApp.YOUTUBE -> YT_PAUSE_TOKENS
+            GuardApp.BATTLE_CATS -> emptyList()
         }
         if (haystacks.any { h -> pauseTokens.any { h.contains(it) } }) {
-            return ScreenActivity.PAUSED_CREATING_OR_MESSAGING
+            return Classification(app, ScreenActivity.PAUSED_CREATING_OR_MESSAGING)
         }
         val videoTokens = when (app) {
             GuardApp.INSTAGRAM -> IG_VIDEO_TOKENS
             GuardApp.THREADS -> THREADS_VIDEO_TOKENS
             GuardApp.YOUTUBE -> YT_VIDEO_TOKENS
+            GuardApp.BATTLE_CATS -> emptyList()
         }
         if (haystacks.any { h -> videoTokens.any { h.contains(it) } }) {
-            return ScreenActivity.ACTIVE_VIDEO
+            return Classification(app, ScreenActivity.ACTIVE_VIDEO)
         }
-        return ScreenActivity.PASSIVE_BROWSE
+        return Classification(app, ScreenActivity.PASSIVE_BROWSE)
     }
+
+    fun classify(ctx: ScreenContext, enabledApps: Set<GuardApp>): ScreenActivity =
+        classifyWithApp(ctx, enabledApps).activity
 }
 
 data class TickOutcome(
     val shouldTriggerBlock: Boolean,
     val shouldDismissBlock: Boolean,
-    val accumulatedMs: Long,
-    val limitMs: Long,
+    val triggeredApp: GuardApp? = null,
+    val triggeredImmediate: Boolean = false,
 )
 
-/** 狀態機：計時、25 秒滑動寬限、60 秒離場重設、15 分鐘／跨日長按階數重設。 */
+/**
+ * 狀態機（每個 App 各自獨立計時與解鎖寬限）：
+ * - 支援「開啟就跳出（0 分鐘）」：進 App 若不在放行期內立刻觸發；解鎖後放行 3（或 5）分鐘，到期或離開 60 秒後重開再觸發。
+ * - 支援「使用滿 N 分鐘」：IG/Threads/YT 僅計滑動（25 秒寬限）與看影片，遊戲計前景時間；離開 60 秒歸零。
+ * - 長按遞增階數：10 → 20 → 30 秒，全部離開 15 分鐘或跨日歸零。
+ */
 class ScrollGuardEngine(initialHoldStage: Int = 0, initialDayKey: String = "") {
     companion object {
         const val SCROLL_GRACE_MS = 25_000L
@@ -154,112 +229,158 @@ class ScrollGuardEngine(initialHoldStage: Int = 0, initialDayKey: String = "") {
         }
     }
 
-    var accumulatedMs: Long = 0L
-        private set
-    var customLimitMs: Long? = null
-        private set
+    private data class AppSession(
+        var accumulatedMs: Long = 0L,
+        var grantLimitMs: Long? = null,
+        var lastScrollMs: Long = Long.MIN_VALUE / 4,
+        var leftAtMs: Long? = null,
+    )
+
+    private val sessions = HashMap<GuardApp, AppSession>()
     var holdStage: Int = initialHoldStage.coerceIn(0, 2)
         private set
-    var blocking: Boolean = false
+    var activeBlockingApp: GuardApp? = null
         private set
+    val blocking: Boolean get() = activeBlockingApp != null
 
-    private var lastScrollMs: Long = Long.MIN_VALUE / 4
-    private var leftAtMs: Long? = null
+    private var globalLeftAtMs: Long? = null
     private var lastTickMs: Long? = null
     private var lastDayKey: String = initialDayKey
 
-    fun onScroll(nowMs: Long) {
-        lastScrollMs = nowMs
-    }
+    private fun session(app: GuardApp): AppSession = sessions.getOrPut(app) { AppSession() }
 
-    fun currentLimitMs(config: ScrollGuardConfig): Long =
-        customLimitMs ?: (config.limitMinutes.coerceAtLeast(1) * 60_000L)
+    fun accumulatedMsFor(app: GuardApp): Long = sessions[app]?.accumulatedMs ?: 0L
+    fun hasAnyActiveSession(): Boolean = sessions.values.any { it.accumulatedMs > 0L || it.grantLimitMs != null }
+
+    fun onScroll(app: GuardApp, nowMs: Long) {
+        session(app).lastScrollMs = nowMs
+    }
 
     fun holdSeconds(): Int = holdDurationSeconds(holdStage)
 
-    fun tick(nowMs: Long, dayKey: String, activity: ScreenActivity, config: ScrollGuardConfig): TickOutcome {
+    fun tick(nowMs: Long, dayKey: String, classification: Classification, config: ScrollGuardConfig): TickOutcome {
         if (lastDayKey.isNotEmpty() && dayKey != lastDayKey) {
             holdStage = 0
-            accumulatedMs = 0L
-            customLimitMs = null
+            sessions.clear()
         }
         lastDayKey = dayKey
 
         val prev = lastTickMs
         lastTickMs = nowMs
         val delta = if (prev == null) 0L else (nowMs - prev).coerceIn(0L, MAX_TICK_DELTA_MS)
-        val limit = currentLimitMs(config)
 
         if (!config.enabled) {
             val dismiss = blocking
-            blocking = false
-            accumulatedMs = 0L
-            customLimitMs = null
-            leftAtMs = null
-            return TickOutcome(false, dismiss, 0L, limit)
+            resetAll()
+            return TickOutcome(false, dismiss)
         }
 
-        if (activity == ScreenActivity.OUTSIDE) {
-            val dismiss = blocking
-            if (blocking) blocking = false
-            if (leftAtMs == null) leftAtMs = nowMs
-            val away = nowMs - (leftAtMs ?: nowMs)
-            if (away >= LEAVE_RESET_SESSION_MS) {
-                accumulatedMs = 0L
-                customLimitMs = null
+        val currentApp = if (classification.activity == ScreenActivity.OUTSIDE) null else classification.app
+
+        // 檢查其他背景中的 App 是否已離開達 60 秒 -> 重設該 App 計時與放行視窗
+        for ((app, s) in sessions) {
+            if (app == currentApp) continue
+            if (s.accumulatedMs > 0L || s.grantLimitMs != null) {
+                if (s.leftAtMs == null) s.leftAtMs = nowMs
+                if (nowMs - (s.leftAtMs ?: nowMs) >= LEAVE_RESET_SESSION_MS) {
+                    s.accumulatedMs = 0L
+                    s.grantLimitMs = null
+                    s.leftAtMs = null
+                }
             }
-            if (away >= LEAVE_RESET_ESCALATION_MS) {
+        }
+
+        if (currentApp == null) {
+            val dismiss = blocking
+            activeBlockingApp = null
+            if (globalLeftAtMs == null) globalLeftAtMs = nowMs
+            if (nowMs - (globalLeftAtMs ?: nowMs) >= LEAVE_RESET_ESCALATION_MS) {
                 holdStage = 0
             }
-            return TickOutcome(false, dismiss, accumulatedMs, currentLimitMs(config))
+            return TickOutcome(false, dismiss)
         }
 
-        // 在目標 App 內
-        leftAtMs = null
+        // 在某個受監控的 App 內
+        globalLeftAtMs = null
+        val s = session(currentApp)
+        s.leftAtMs = null
 
-        if (blocking) {
-            return TickOutcome(false, false, accumulatedMs, limit)
+        // 若原本正在阻擋同一個 App，維持阻擋不動
+        if (activeBlockingApp == currentApp) {
+            return TickOutcome(false, false)
+        }
+        // 若從另一個被擋住的 App 切過來，先清掉舊的阻擋標記再判斷新 App
+        val switchedFromBlocked = activeBlockingApp != null && activeBlockingApp != currentApp
+        if (switchedFromBlocked) activeBlockingApp = null
+
+        val limitMin = config.limitMinutesFor(currentApp)
+
+        // 情況 A：設定為「開啟就跳出（0 分鐘）」且目前不在解鎖後的放行期間 -> 立刻阻擋
+        if (limitMin == ScrollGuardConfig.IMMEDIATE && s.grantLimitMs == null) {
+            activeBlockingApp = currentApp
+            return TickOutcome(
+                shouldTriggerBlock = true,
+                shouldDismissBlock = switchedFromBlocked,
+                triggeredApp = currentApp,
+                triggeredImmediate = true,
+            )
         }
 
-        if (activity == ScreenActivity.PAUSED_CREATING_OR_MESSAGING) {
-            return TickOutcome(false, false, accumulatedMs, limit)
+        // 情況 B：計時模式（N 分鐘），或「開啟就跳出」解鎖後的放行倒數期間
+        if (classification.activity == ScreenActivity.PAUSED_CREATING_OR_MESSAGING) {
+            return TickOutcome(false, switchedFromBlocked)
         }
 
-        val scrollingRecently = (nowMs - lastScrollMs) <= SCROLL_GRACE_MS
-        val shouldCount = activity == ScreenActivity.ACTIVE_VIDEO || scrollingRecently
+        val scrollingRecently = (nowMs - s.lastScrollMs) <= SCROLL_GRACE_MS
+        val shouldCount = currentApp.countForegroundDirectly ||
+            classification.activity == ScreenActivity.ACTIVE_VIDEO ||
+            scrollingRecently
         if (shouldCount && delta > 0L) {
-            accumulatedMs += delta
+            s.accumulatedMs += delta
         }
 
-        if (accumulatedMs >= limit) {
-            blocking = true
-            return TickOutcome(true, false, accumulatedMs, limit)
+        val effectiveLimitMs = s.grantLimitMs ?: (limitMin.coerceAtLeast(1) * 60_000L)
+        if (s.accumulatedMs >= effectiveLimitMs) {
+            activeBlockingApp = currentApp
+            s.grantLimitMs = null
+            return TickOutcome(
+                shouldTriggerBlock = true,
+                shouldDismissBlock = switchedFromBlocked,
+                triggeredApp = currentApp,
+                triggeredImmediate = (limitMin == ScrollGuardConfig.IMMEDIATE),
+            )
         }
-        return TickOutcome(false, false, accumulatedMs, limit)
+        return TickOutcome(false, switchedFromBlocked)
     }
 
-    fun onUnlocked(grantMinutes: Int?, usedHold: Boolean) {
-        blocking = false
-        accumulatedMs = 0L
-        customLimitMs = grantMinutes?.let { it.coerceAtLeast(1) * 60_000L }
+    fun onUnlocked(app: GuardApp, grantMinutes: Int?, config: ScrollGuardConfig, usedHold: Boolean) {
+        if (activeBlockingApp == app) activeBlockingApp = null
+        val s = session(app)
+        s.accumulatedMs = 0L
+        val appLimit = config.limitMinutesFor(app)
+        s.grantLimitMs = when {
+            grantMinutes != null -> grantMinutes.coerceAtLeast(1) * 60_000L
+            appLimit == ScrollGuardConfig.IMMEDIATE -> ScrollGuardConfig.DEFAULT_GRANT_MINUTES * 60_000L
+            else -> null
+        }
         if (usedHold) holdStage = (holdStage + 1).coerceAtMost(2)
     }
 
-    fun onStoppedToHome() {
-        blocking = false
-        accumulatedMs = 0L
-        customLimitMs = null
+    fun onStoppedToHome(app: GuardApp) {
+        if (activeBlockingApp == app) activeBlockingApp = null
+        val s = session(app)
+        s.accumulatedMs = 0L
+        s.grantLimitMs = null
     }
 
     fun onDismissedExternally() {
-        blocking = false
+        activeBlockingApp = null
     }
 
     fun resetAll() {
-        blocking = false
-        accumulatedMs = 0L
-        customLimitMs = null
-        leftAtMs = null
+        activeBlockingApp = null
+        sessions.clear()
+        globalLeftAtMs = null
         lastTickMs = null
     }
 }

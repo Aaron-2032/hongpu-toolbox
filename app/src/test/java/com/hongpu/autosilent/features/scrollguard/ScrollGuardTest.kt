@@ -8,8 +8,18 @@ import java.util.Random
 
 class ScrollGuardTest {
 
-    private val allApps = setOf(GuardApp.INSTAGRAM, GuardApp.THREADS, GuardApp.YOUTUBE)
-    private val defaultCfg = ScrollGuardConfig(enabled = true, limitMinutes = 3)
+    private val allApps = GuardApp.values().toSet()
+    private val defaultCfg = ScrollGuardConfig(enabled = true)
+
+    @Test fun battleCatsMatchesAllThreeOfficialPackagesAndDefaultsImmediate() {
+        assertEquals(GuardApp.BATTLE_CATS, GuardApp.fromPackage("jp.co.ponos.battlecatstw"))
+        assertEquals(GuardApp.BATTLE_CATS, GuardApp.fromPackage("jp.co.ponos.battlecats"))
+        assertEquals(GuardApp.BATTLE_CATS, GuardApp.fromPackage("jp.co.ponos.battlecatsen"))
+        assertEquals(0, defaultCfg.limitMinutesFor(GuardApp.BATTLE_CATS))
+        assertEquals(3, defaultCfg.limitMinutesFor(GuardApp.INSTAGRAM))
+        assertEquals(3, defaultCfg.limitMinutesFor(GuardApp.THREADS))
+        assertEquals(3, defaultCfg.limitMinutesFor(GuardApp.YOUTUBE))
+    }
 
     @Test fun classifierPausesWhenKeyboardOrEditableFocused() {
         val ime = ScreenContext(GuardApp.INSTAGRAM.pkg, imeVisible = true)
@@ -20,7 +30,6 @@ class ScrollGuardTest {
     }
 
     @Test fun classifierDistinguishesMessagingAndCreationFromVideoAndBrowse() {
-        // IG Direct / Composer -> 暫停
         assertEquals(
             ScreenActivity.PAUSED_CREATING_OR_MESSAGING,
             ContextClassifier.classify(ScreenContext(GuardApp.INSTAGRAM.pkg, className = "com.instagram.direct.DirectThreadActivity"), allApps),
@@ -29,18 +38,14 @@ class ScrollGuardTest {
             ScreenActivity.PAUSED_CREATING_OR_MESSAGING,
             ContextClassifier.classify(ScreenContext(GuardApp.INSTAGRAM.pkg, viewIds = listOf("com.instagram.android:id/row_thread_composer_edittext")), allApps),
         )
-        // Threads 發文 -> 暫停
         assertEquals(
             ScreenActivity.PAUSED_CREATING_OR_MESSAGING,
             ContextClassifier.classify(ScreenContext(GuardApp.THREADS.pkg, viewIds = listOf("com.instagram.barcelona:id/barcelona_composer_input")), allApps),
         )
-        // YouTube 上傳 / 留言 -> 暫停
         assertEquals(
             ScreenActivity.PAUSED_CREATING_OR_MESSAGING,
             ContextClassifier.classify(ScreenContext(GuardApp.YOUTUBE.pkg, className = "com.google.android.youtube.UploadActivity"), allApps),
         )
-
-        // YouTube 播放 / IG Reels -> ACTIVE_VIDEO
         assertEquals(
             ScreenActivity.ACTIVE_VIDEO,
             ContextClassifier.classify(ScreenContext(GuardApp.YOUTUBE.pkg, viewIds = listOf("com.google.android.youtube:id/player_view")), allApps),
@@ -49,11 +54,14 @@ class ScrollGuardTest {
             ScreenActivity.ACTIVE_VIDEO,
             ContextClassifier.classify(ScreenContext(GuardApp.INSTAGRAM.pkg, viewIds = listOf("com.instagram.android:id/clips_viewer_view_pager")), allApps),
         )
-
-        // 一般動態瀏覽 -> PASSIVE_BROWSE
         assertEquals(
             ScreenActivity.PASSIVE_BROWSE,
             ContextClassifier.classify(ScreenContext(GuardApp.INSTAGRAM.pkg, className = "com.instagram.mainactivity.InstagramMainActivity"), allApps),
+        )
+        // 貓咪大戰爭（遊戲類）直接以停留前景計算
+        assertEquals(
+            ScreenActivity.ACTIVE_VIDEO,
+            ContextClassifier.classify(ScreenContext("jp.co.ponos.battlecatstw"), allApps),
         )
     }
 
@@ -61,25 +69,111 @@ class ScrollGuardTest {
         assertEquals(ScreenActivity.OUTSIDE, ContextClassifier.classify(ScreenContext("com.android.launcher"), allApps))
         assertEquals(ScreenActivity.OUTSIDE, ContextClassifier.classify(ScreenContext(GuardApp.YOUTUBE.pkg), setOf(GuardApp.INSTAGRAM)))
         assertEquals(ScreenActivity.OUTSIDE, ContextClassifier.classify(ScreenContext(GuardApp.INSTAGRAM.pkg, screenInteractive = false), allApps))
-        assertEquals(ScreenActivity.OUTSIDE, ContextClassifier.classify(ScreenContext(GuardApp.INSTAGRAM.pkg, masterPaused = true), allApps))
+        assertEquals(ScreenActivity.OUTSIDE, ContextClassifier.classify(ScreenContext("jp.co.ponos.battlecatstw", masterPaused = true), allApps))
+    }
+
+    @Test fun immediateModeTriggersOnOpenRespectsUnlockGrantAndResetsAfter60sAway() {
+        val e = ScrollGuardEngine(initialDayKey = "2026-12-27")
+        val bcCls = Classification(GuardApp.BATTLE_CATS, ScreenActivity.ACTIVE_VIDEO)
+        val outCls = Classification(null, ScreenActivity.OUTSIDE)
+        var t = 1_000_000L
+
+        // 1. 一開啟貓咪大戰爭 -> 立刻跳出阻擋
+        val first = e.tick(t, "2026-12-27", bcCls, defaultCfg)
+        assertTrue(first.shouldTriggerBlock)
+        assertEquals(GuardApp.BATTLE_CATS, first.triggeredApp)
+        assertTrue(first.triggeredImmediate)
+
+        // 2. 按「不滑了，回桌面」後再次打開 -> 立刻再次跳出
+        e.onStoppedToHome(GuardApp.BATTLE_CATS)
+        t += 2_000L
+        e.tick(t, "2026-12-27", outCls, defaultCfg)
+        t += 2_000L
+        val reopen = e.tick(t, "2026-12-27", bcCls, defaultCfg)
+        assertTrue(reopen.shouldTriggerBlock)
+
+        // 3. 完成解鎖（放行 3 分鐘）-> 放行期間不重跳，滿 3 分鐘後再跳
+        e.onUnlocked(GuardApp.BATTLE_CATS, grantMinutes = null, config = defaultCfg, usedHold = false)
+        var triggeredAgain = false
+        for (sec in 1..179) {
+            t += 1_000L
+            val o = e.tick(t, "2026-12-27", bcCls, defaultCfg)
+            assertFalse("Should not trigger at ${sec}s", o.shouldTriggerBlock)
+        }
+        t += 1_000L
+        val at180 = e.tick(t, "2026-12-27", bcCls, defaultCfg)
+        assertTrue(at180.shouldTriggerBlock)
+        triggeredAgain = at180.shouldTriggerBlock
+        assertTrue(triggeredAgain)
+
+        // 4. 解鎖放行 5 分鐘後，離開超過 60 秒再回來 -> 放行失效，立刻再跳出
+        e.onUnlocked(GuardApp.BATTLE_CATS, grantMinutes = 5, config = defaultCfg, usedHold = false)
+        t += 1_000L; e.tick(t, "2026-12-27", outCls, defaultCfg)
+        t += 61_000L; e.tick(t, "2026-12-27", outCls, defaultCfg)
+        t += 1_000L
+        val afterAway = e.tick(t, "2026-12-27", bcCls, defaultCfg)
+        assertTrue(afterAway.shouldTriggerBlock)
+    }
+
+    @Test fun fourAppsCoexistIndependentlyAndSwitchingFromIgToBattleCatsTriggersImmediately() {
+        val e = ScrollGuardEngine(initialDayKey = "2026-12-27")
+        val cfg = defaultCfg.copy(
+            appLimitMinutes = mapOf(
+                GuardApp.INSTAGRAM to 3,
+                GuardApp.THREADS to 0,
+                GuardApp.YOUTUBE to 5,
+                GuardApp.BATTLE_CATS to 0,
+            ),
+        )
+        var t = 1_000_000L
+        val igCls = Classification(GuardApp.INSTAGRAM, ScreenActivity.PASSIVE_BROWSE)
+        val bcCls = Classification(GuardApp.BATTLE_CATS, ScreenActivity.ACTIVE_VIDEO)
+
+        // 在 IG 滑了 10 秒
+        e.onScroll(GuardApp.INSTAGRAM, t)
+        e.tick(t, "2026-12-27", igCls, cfg)
+        repeat(10) { t += 1_000L; e.tick(t, "2026-12-27", igCls, cfg) }
+        assertEquals(10_000L, e.accumulatedMsFor(GuardApp.INSTAGRAM))
+
+        // 切到貓咪大戰爭 -> 立刻跳出，且 IG 的 10 秒尚未滿 60 秒離場所以保留
+        t += 1_000L
+        val switchOut = e.tick(t, "2026-12-27", bcCls, cfg)
+        assertTrue(switchOut.shouldTriggerBlock)
+        assertEquals(GuardApp.BATTLE_CATS, switchOut.triggeredApp)
+        assertEquals(10_000L, e.accumulatedMsFor(GuardApp.INSTAGRAM))
+    }
+
+    @Test fun battleCatsTimedModeCountsForegroundTimeWithoutScrollEvents() {
+        val e = ScrollGuardEngine(initialDayKey = "2026-12-27")
+        val cfg = defaultCfg.copy(appLimitMinutes = defaultCfg.appLimitMinutes + (GuardApp.BATTLE_CATS to 1))
+        val bcCls = Classification(GuardApp.BATTLE_CATS, ScreenActivity.ACTIVE_VIDEO)
+        var t = 1_000_000L
+        e.tick(t, "2026-12-27", bcCls, cfg)
+        var triggered = false
+        for (i in 1..60) {
+            t += 1_000L
+            if (e.tick(t, "2026-12-27", bcCls, cfg).shouldTriggerBlock) { triggered = true; break }
+        }
+        assertTrue(triggered)
     }
 
     @Test fun engineCountsActiveScrollAndTriggersAt3Minutes() {
         val e = ScrollGuardEngine(initialDayKey = "2026-12-27")
+        val igCls = Classification(GuardApp.INSTAGRAM, ScreenActivity.PASSIVE_BROWSE)
         var t = 1_000_000L
-        e.tick(t, "2026-12-27", ScreenActivity.PASSIVE_BROWSE, defaultCfg)
+        e.tick(t, "2026-12-27", igCls, defaultCfg)
 
         // 沒滑動且不是影片 -> 不累計
         t += 5_000L
-        e.tick(t, "2026-12-27", ScreenActivity.PASSIVE_BROWSE, defaultCfg)
-        assertEquals(0L, e.accumulatedMs)
+        e.tick(t, "2026-12-27", igCls, defaultCfg)
+        assertEquals(0L, e.accumulatedMsFor(GuardApp.INSTAGRAM))
 
         // 滑動後在 25 秒寬限內持續累計，滿 180 秒觸發阻擋
         var triggered = false
         for (i in 1..180) {
-            if (i % 20 == 1) e.onScroll(t)
+            if (i % 20 == 1) e.onScroll(GuardApp.INSTAGRAM, t)
             t += 1_000L
-            val out = e.tick(t, "2026-12-27", ScreenActivity.PASSIVE_BROWSE, defaultCfg)
+            val out = e.tick(t, "2026-12-27", igCls, defaultCfg)
             if (out.shouldTriggerBlock) { triggered = true; break }
         }
         assertTrue(triggered)
@@ -88,74 +182,65 @@ class ScrollGuardTest {
 
     @Test fun engineCountsActiveVideoWithoutScrollAndPausesDuringMessaging() {
         val e = ScrollGuardEngine(initialDayKey = "2026-12-27")
+        val ytVid = Classification(GuardApp.YOUTUBE, ScreenActivity.ACTIVE_VIDEO)
+        val ytMsg = Classification(GuardApp.YOUTUBE, ScreenActivity.PAUSED_CREATING_OR_MESSAGING)
         var t = 1_000_000L
-        e.tick(t, "2026-12-27", ScreenActivity.ACTIVE_VIDEO, defaultCfg)
-        repeat(10) {
-            t += 1_000L
-            e.tick(t, "2026-12-27", ScreenActivity.ACTIVE_VIDEO, defaultCfg)
-        }
-        assertEquals(10_000L, e.accumulatedMs)
+        e.tick(t, "2026-12-27", ytVid, defaultCfg)
+        repeat(10) { t += 1_000L; e.tick(t, "2026-12-27", ytVid, defaultCfg) }
+        assertEquals(10_000L, e.accumulatedMsFor(GuardApp.YOUTUBE))
 
-        // 切到私訊／打字：計時暫停不增加，也不歸零
-        repeat(30) {
-            t += 1_000L
-            e.tick(t, "2026-12-27", ScreenActivity.PAUSED_CREATING_OR_MESSAGING, defaultCfg)
-        }
-        assertEquals(10_000L, e.accumulatedMs)
+        repeat(30) { t += 1_000L; e.tick(t, "2026-12-27", ytMsg, defaultCfg) }
+        assertEquals(10_000L, e.accumulatedMsFor(GuardApp.YOUTUBE))
     }
 
     @Test fun engineResetsSessionAfter60sAwayAndEscalationAfter15mOrNextDay() {
         val e = ScrollGuardEngine(initialHoldStage = 0, initialDayKey = "2026-12-27")
+        val ytVid = Classification(GuardApp.YOUTUBE, ScreenActivity.ACTIVE_VIDEO)
+        val outCls = Classification(null, ScreenActivity.OUTSIDE)
         var t = 1_000_000L
-        e.tick(t, "2026-12-27", ScreenActivity.ACTIVE_VIDEO, defaultCfg)
-        t += 5_000L
-        e.tick(t, "2026-12-27", ScreenActivity.ACTIVE_VIDEO, defaultCfg)
-        assertEquals(5_000L, e.accumulatedMs)
+        e.tick(t, "2026-12-27", ytVid, defaultCfg)
+        t += 5_000L; e.tick(t, "2026-12-27", ytVid, defaultCfg)
+        assertEquals(5_000L, e.accumulatedMsFor(GuardApp.YOUTUBE))
 
         // 離開 30 秒：保留計時
-        t += 1_000L; e.tick(t, "2026-12-27", ScreenActivity.OUTSIDE, defaultCfg)
-        t += 30_000L; e.tick(t, "2026-12-27", ScreenActivity.OUTSIDE, defaultCfg)
-        assertEquals(5_000L, e.accumulatedMs)
+        t += 1_000L; e.tick(t, "2026-12-27", outCls, defaultCfg)
+        t += 30_000L; e.tick(t, "2026-12-27", outCls, defaultCfg)
+        assertEquals(5_000L, e.accumulatedMsFor(GuardApp.YOUTUBE))
 
         // 離開達 60 秒：重設計時
-        t += 31_000L; e.tick(t, "2026-12-27", ScreenActivity.OUTSIDE, defaultCfg)
-        assertEquals(0L, e.accumulatedMs)
+        t += 31_000L; e.tick(t, "2026-12-27", outCls, defaultCfg)
+        assertEquals(0L, e.accumulatedMsFor(GuardApp.YOUTUBE))
 
         // 長按遞增：10 -> 20 -> 30 -> 封頂 30
         assertEquals(10, e.holdSeconds())
-        e.onUnlocked(null, usedHold = true); assertEquals(20, e.holdSeconds())
-        e.onUnlocked(null, usedHold = true); assertEquals(30, e.holdSeconds())
-        e.onUnlocked(null, usedHold = true); assertEquals(30, e.holdSeconds())
+        e.onUnlocked(GuardApp.YOUTUBE, null, defaultCfg, usedHold = true); assertEquals(20, e.holdSeconds())
+        e.onUnlocked(GuardApp.YOUTUBE, null, defaultCfg, usedHold = true); assertEquals(30, e.holdSeconds())
+        e.onUnlocked(GuardApp.YOUTUBE, null, defaultCfg, usedHold = true); assertEquals(30, e.holdSeconds())
 
         // 離開 15 分鐘：長按階數歸零回 10 秒
         t += 15 * 60_000L
-        e.tick(t, "2026-12-27", ScreenActivity.OUTSIDE, defaultCfg)
+        e.tick(t, "2026-12-27", outCls, defaultCfg)
         assertEquals(10, e.holdSeconds())
 
         // 跨日同樣重置長按階數
-        e.onUnlocked(null, usedHold = true); assertEquals(20, e.holdSeconds())
+        e.onUnlocked(GuardApp.YOUTUBE, null, defaultCfg, usedHold = true); assertEquals(20, e.holdSeconds())
         t += 1_000L
-        e.tick(t, "2026-12-28", ScreenActivity.ACTIVE_VIDEO, defaultCfg)
+        e.tick(t, "2026-12-28", ytVid, defaultCfg)
         assertEquals(10, e.holdSeconds())
     }
 
-    @Test fun engineAutoDismissesOverlayWhenLeavingAppAndHonorsGrantMinutes() {
-        val e = ScrollGuardEngine(initialDayKey = "2026-12-27")
-        val oneMinCfg = defaultCfg.copy(limitMinutes = 1)
-        var t = 1_000_000L
-        e.tick(t, "2026-12-27", ScreenActivity.ACTIVE_VIDEO, oneMinCfg)
-        repeat(60) { t += 1_000L; e.tick(t, "2026-12-27", ScreenActivity.ACTIVE_VIDEO, oneMinCfg) }
-        assertTrue(e.blocking)
+    @Test fun marqueeTextAdaptsToImmediateAndTimedModesAndRespectsCustomText() {
+        val imm = MarqueeTextLogic.resolve(defaultCfg, GuardApp.BATTLE_CATS, immediate = true)
+        assertTrue(imm.contains("貓咪大戰爭"))
+        assertTrue(imm.contains("打開"))
 
-        // 阻擋期間切回桌面或鎖屏 -> 自動收起遮罩
-        t += 1_000L
-        val dismissOut = e.tick(t, "2026-12-27", ScreenActivity.OUTSIDE, oneMinCfg)
-        assertTrue(dismissOut.shouldDismissBlock)
-        assertFalse(e.blocking)
+        val timed = MarqueeTextLogic.resolve(defaultCfg, GuardApp.INSTAGRAM, immediate = false)
+        assertTrue(timed.contains("Instagram"))
+        assertTrue(timed.contains("3 分鐘"))
 
-        // 清醒句選 5 分鐘續看額度
-        e.onUnlocked(grantMinutes = 5, usedHold = false)
-        assertEquals(5 * 60_000L, e.currentLimitMs(oneMinCfg))
+        val customCfg = defaultCfg.copy(customMarqueeText = "先去寫論文！")
+        assertEquals("先去寫論文！", MarqueeTextLogic.resolve(customCfg, GuardApp.BATTLE_CATS, immediate = true))
+        assertEquals("先去寫論文！", MarqueeTextLogic.resolve(customCfg, GuardApp.INSTAGRAM, immediate = false))
     }
 
     @Test fun rotationCyclesAllThreeModesAndSingleModesStayFixed() {

@@ -18,7 +18,7 @@ import java.lang.ref.WeakReference
 
 /**
  * 掛在既有 LineRpaAccessibilityService 裡的「防無意識滑動」執行引擎。
- * 不另外建立第二個無障礙服務；小工具總開關暫停或服務關閉時立即停用並收掉遮罩。
+ * 不另外建立第二個無障礙服務；支援各 App 獨立「開啟就跳出」或「使用滿 N 分鐘後跳出」。
  */
 object ScrollGuardRuntime {
     private val main = Handler(Looper.getMainLooper())
@@ -35,7 +35,7 @@ object ScrollGuardRuntime {
             val svc = serviceRef?.get()
             if (svc == null) { tickerRunning = false; return }
             step(svc)
-            if (ScrollGuardPrefs.load(svc).enabled || engine.accumulatedMs > 0L || engine.blocking) {
+            if (ScrollGuardPrefs.load(svc).enabled || engine.hasAnyActiveSession() || engine.blocking) {
                 main.postDelayed(this, 1000L)
             } else {
                 tickerRunning = false
@@ -92,12 +92,18 @@ object ScrollGuardRuntime {
                 if (!pkg.isNullOrEmpty() && pkg != "com.android.systemui") {
                     lastPackageName = pkg
                     lastClassName = event.className?.toString()
+                    val entered = GuardApp.fromPackage(pkg)
+                    // 設為「開啟就跳出」的 App：一進入視窗立刻評估並彈出阻擋，不必等下一次 1 秒 tick
+                    if (entered != null && cfg.isWatching(entered) && cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE) {
+                        main.post { step(svc) }
+                    }
                 }
             }
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                if (GuardApp.fromPackage(pkg) in cfg.enabledApps()) {
+                val app = GuardApp.fromPackage(pkg)
+                if (app != null && cfg.isWatching(app)) {
                     lastPackageName = pkg
-                    engine.onScroll(now)
+                    engine.onScroll(app, now)
                 }
             }
         }
@@ -115,36 +121,37 @@ object ScrollGuardRuntime {
         val cfg = ScrollGuardPrefs.load(svc)
         val now = System.currentTimeMillis()
         val ctx = captureContext(svc)
-        val activity = ContextClassifier.classify(ctx, cfg.enabledApps())
-        val out = engine.tick(now, ScrollGuardPrefs.todayKey(now), activity, cfg)
+        val cls = ContextClassifier.classifyWithApp(ctx, cfg.watchedApps)
+        val out = engine.tick(now, ScrollGuardPrefs.todayKey(now), cls, cfg)
 
         if (ScrollGuardPrefs.holdStage(svc) != engine.holdStage) {
             ScrollGuardPrefs.setHoldStage(svc, engine.holdStage)
         }
-        if (out.shouldDismissBlock) {
+        if (out.shouldDismissBlock && !out.shouldTriggerBlock) {
             ScrollGuardOverlay.dismiss()
             activeBlockType = null
         } else if (out.shouldTriggerBlock) {
+            val app = out.triggeredApp ?: return
             if (!Settings.canDrawOverlays(svc)) {
-                // 沒懸浮權限就先不卡死狀態，重設避免無窮觸發
                 engine.onDismissedExternally()
                 return
             }
-            triggerRealOverlay(svc, cfg)
+            triggerRealOverlay(svc, cfg, app, out.triggeredImmediate)
         }
     }
 
-    private fun triggerRealOverlay(svc: AccessibilityService, cfg: ScrollGuardConfig) {
+    private fun triggerRealOverlay(svc: AccessibilityService, cfg: ScrollGuardConfig, app: GuardApp, immediate: Boolean) {
         val (type, nextCursor) = RotationLogic.pick(cfg.mode, ScrollGuardPrefs.rotateCursor(svc))
         ScrollGuardPrefs.setRotateCursor(svc, nextCursor)
         ScrollGuardPrefs.incBlocked(svc)
         activeBlockType = type
         val holdSec = engine.holdSeconds()
         val holdRound = engine.holdStage + 1
+        val marquee = MarqueeTextLogic.resolve(cfg, app, immediate)
         ScrollGuardOverlay.show(
             ctx = svc,
             type = type,
-            marqueeText = cfg.marqueeText,
+            marqueeText = marquee,
             phraseText = cfg.phraseText,
             holdSeconds = holdSec,
             holdRound = holdRound,
@@ -153,13 +160,13 @@ object ScrollGuardRuntime {
                 val usedHold = activeBlockType == ActiveBlockType.HOLD
                 activeBlockType = null
                 ScrollGuardPrefs.incUnlocked(svc)
-                engine.onUnlocked(grantMinutes, usedHold)
+                engine.onUnlocked(app, grantMinutes, ScrollGuardPrefs.load(svc), usedHold)
                 ScrollGuardPrefs.setHoldStage(svc, engine.holdStage)
             },
             onStopToHome = {
                 activeBlockType = null
                 ScrollGuardPrefs.incStopped(svc)
-                engine.onStoppedToHome()
+                engine.onStoppedToHome(app)
                 goHome(svc)
             },
         )
@@ -168,10 +175,11 @@ object ScrollGuardRuntime {
     /** App 內設定頁「預覽測試」：不影響真實統計、不跳回桌面、不改動輪流游標。 */
     fun preview(ctx: Context, type: ActiveBlockType) {
         val cfg = ScrollGuardPrefs.load(ctx)
+        val previewMarquee = MarqueeTextLogic.resolve(cfg, GuardApp.BATTLE_CATS, immediate = true)
         ScrollGuardOverlay.show(
             ctx = ctx,
             type = type,
-            marqueeText = cfg.marqueeText,
+            marqueeText = previewMarquee,
             phraseText = cfg.phraseText,
             holdSeconds = ScrollGuardEngine.holdDurationSeconds(0),
             holdRound = 1,
@@ -200,7 +208,6 @@ object ScrollGuardRuntime {
             return ScreenContext(null, screenInteractive = interactive, masterPaused = paused)
         }
 
-        // 當自家阻擋遮罩正在顯示時，檢查底下是否仍是目標 App；若使用者已切走（如桌面），回傳 OUTSIDE 讓遮罩自動收起
         var imeVisible = false
         var appRoot: AccessibilityNodeInfo? = null
         var activePkg: String? = null
@@ -230,13 +237,14 @@ object ScrollGuardRuntime {
         }
 
         val pkg = activePkg ?: lastPackageName
+        val app = GuardApp.fromPackage(pkg)
         val focused = try { appRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } catch (_: Exception) { null }
         val editableFocused = focused != null && (focused.isEditable ||
             focused.className?.toString()?.contains("EditText", ignoreCase = true) == true)
 
         val viewIds = ArrayList<String>(16)
         focused?.viewIdResourceName?.let { viewIds.add(it) }
-        if (appRoot != null && GuardApp.fromPackage(pkg) != null) {
+        if (appRoot != null && app != null && !app.countForegroundDirectly) {
             collectViewIds(appRoot, viewIds, depth = 0)
         }
 
@@ -251,7 +259,6 @@ object ScrollGuardRuntime {
         )
     }
 
-    /** 淺層掃描少量 viewIdResourceName（上限 24 個、深度 4），確保低耗電與零卡頓。 */
     private fun collectViewIds(node: AccessibilityNodeInfo, out: MutableList<String>, depth: Int) {
         if (out.size >= 24 || depth > 4) return
         node.viewIdResourceName?.let { if (it.isNotEmpty()) out.add(it) }

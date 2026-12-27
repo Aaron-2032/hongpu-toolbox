@@ -43,7 +43,7 @@ object Features {
             LineRpaActivity::class.java) { LineRpa.summary(it) },
         Feature(R.drawable.ic_library_qr, R.color.sys_teal, "台大圖書館入館", "桌面點一下產生入館 QR 並調最亮，刷進後回到自動亮度",
             com.hongpu.autosilent.features.library.LibraryQrActivity::class.java) { com.hongpu.autosilent.features.library.LibraryQrPrefs.summary(it) },
-        Feature(R.drawable.ic_touch, R.color.sys_red, "防無意識滑動", "IG／Threads／YouTube 滿時彈跑馬燈阻擋，不擋打字與發文",
+        Feature(R.drawable.ic_touch, R.color.sys_red, "防無意識滑動", "IG／Threads／YouTube／貓咪大戰爭，可選開啟就擋或滿時阻擋",
             com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java) { com.hongpu.autosilent.features.scrollguard.ScrollGuardPrefs.summary(it) },
         Feature(R.drawable.ic_bank, R.color.sys_indigo, "小工具總開關", "平常開啟；用銀行、支付等 App 前關閉暫停，用完切回開啟恢復",
             com.hongpu.autosilent.features.bankmode.BankModeActivity::class.java) { com.hongpu.autosilent.features.bankmode.BankMode.summary(it) },

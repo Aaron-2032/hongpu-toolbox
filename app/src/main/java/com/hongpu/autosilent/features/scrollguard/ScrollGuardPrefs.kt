@@ -7,7 +7,7 @@ import java.util.Locale
 
 data class DailyStats(val blocked: Int, val stopped: Int, val unlocked: Int)
 
-/** 防無意識滑動的本機設定、輪流游標與今日統計。 */
+/** 防無意識滑動的本機設定（各 App 獨立開關與觸發分鐘數）、輪流游標與今日統計。 */
 object ScrollGuardPrefs {
     private const val FILE = "scroll_guard"
     private fun sp(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -17,26 +17,41 @@ object ScrollGuardPrefs {
 
     fun load(c: Context): ScrollGuardConfig {
         val p = sp(c)
+        val legacyLimit = p.getInt("limit_min", 3).coerceIn(1, 60)
+        val watched = buildSet {
+            for (app in GuardApp.values()) {
+                if (p.getBoolean(app.watchPrefKey, true)) add(app)
+            }
+        }
+        val limits = buildMap {
+            for (app in GuardApp.values()) {
+                val fallback = if (app.defaultLimitMinutes == 0) 0 else legacyLimit
+                val v = if (p.contains(app.limitPrefKey)) p.getInt(app.limitPrefKey, app.defaultLimitMinutes) else fallback
+                put(app, v.coerceIn(0, 60))
+            }
+        }
+        val rawMarquee = p.getString("marquee", "")?.trim().orEmpty()
+        // 舊版若存著預設字串，視為未自訂，讓智慧跑馬燈可依 App 與模式自動適配
+        val customMarquee = if (rawMarquee == ScrollGuardConfig.DEFAULT_MARQUEE) "" else rawMarquee
         return ScrollGuardConfig(
             enabled = p.getBoolean("enabled", false),
-            watchInstagram = p.getBoolean(GuardApp.INSTAGRAM.prefKey, true),
-            watchThreads = p.getBoolean(GuardApp.THREADS.prefKey, true),
-            watchYoutube = p.getBoolean(GuardApp.YOUTUBE.prefKey, true),
-            limitMinutes = p.getInt("limit_min", 3).coerceIn(1, 60),
+            watchedApps = watched,
+            appLimitMinutes = limits,
             mode = BlockMode.parse(p.getString("mode", BlockMode.ROTATE.key)),
-            marqueeText = p.getString("marquee", ScrollGuardConfig.DEFAULT_MARQUEE)
-                ?.takeIf { it.isNotBlank() } ?: ScrollGuardConfig.DEFAULT_MARQUEE,
+            customMarqueeText = customMarquee,
             phraseText = p.getString("phrase", ScrollGuardConfig.DEFAULT_PHRASE)
                 ?.takeIf { it.isNotBlank() } ?: ScrollGuardConfig.DEFAULT_PHRASE,
         )
     }
 
     fun setEnabled(c: Context, on: Boolean) = sp(c).edit().putBoolean("enabled", on).apply()
-    fun setWatchApp(c: Context, app: GuardApp, on: Boolean) = sp(c).edit().putBoolean(app.prefKey, on).apply()
-    fun setLimitMinutes(c: Context, min: Int) = sp(c).edit().putInt("limit_min", min.coerceIn(1, 60)).apply()
+    fun setWatchApp(c: Context, app: GuardApp, on: Boolean) = sp(c).edit().putBoolean(app.watchPrefKey, on).apply()
+    fun setAppLimitMinutes(c: Context, app: GuardApp, min: Int) = sp(c).edit().putInt(app.limitPrefKey, min.coerceIn(0, 60)).apply()
     fun setMode(c: Context, mode: BlockMode) = sp(c).edit().putString("mode", mode.key).apply()
-    fun setMarqueeText(c: Context, text: String) =
-        sp(c).edit().putString("marquee", text.trim().ifEmpty { ScrollGuardConfig.DEFAULT_MARQUEE }).apply()
+    fun setCustomMarqueeText(c: Context, text: String) {
+        val t = text.trim()
+        sp(c).edit().putString("marquee", if (t == ScrollGuardConfig.DEFAULT_MARQUEE) "" else t).apply()
+    }
     fun setPhraseText(c: Context, text: String) =
         sp(c).edit().putString("phrase", text.trim().ifEmpty { ScrollGuardConfig.DEFAULT_PHRASE }).apply()
 
@@ -72,8 +87,9 @@ object ScrollGuardPrefs {
     fun summary(c: Context): String {
         val cfg = load(c)
         if (!cfg.enabled) return "未開啟"
+        val n = cfg.watchedApps.size
         val st = stats(c)
-        val base = "滿 ${cfg.limitMinutes} 分鐘・${cfg.mode.shortLabel}"
+        val base = "監控 $n 個 App・${cfg.mode.shortLabel}"
         return if (st.stopped > 0) "$base・今日停手 ${st.stopped} 次" else base
     }
 }
