@@ -1,7 +1,10 @@
 package com.hongpu.autosilent.features.scrollguard
 
 import android.annotation.SuppressLint
+import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -60,21 +63,26 @@ object ScrollGuardOverlay {
     ) {
         main.post {
             dismissInternal()
+            val isA11y = ctx is AccessibilityService
+            val uiCtx = if (isA11y) ctx else ctx.applicationContext
             val app = ctx.applicationContext
-            val manager = app.getSystemService(WindowManager::class.java) ?: return@post
-            wm = manager
+            val dm = uiCtx.resources.displayMetrics
+            val landscape = dm.widthPixels > dm.heightPixels
 
-            val container = LinearLayout(app).apply {
+            val container = LinearLayout(uiCtx).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(Color.argb(232, 16, 16, 20))
                 isClickable = true
                 isFocusable = true
             }
 
-            // 頂部持續捲動跑馬燈橫幅
-            val strip = MarqueeStripView(app, marqueeText).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, 56)).apply {
-                    topMargin = Ui.dp(app, 36)
+            // 頂部持續捲動跑馬燈橫幅（橫向全螢幕遊戲自動縮減上下留白）
+            val strip = MarqueeStripView(uiCtx, marqueeText).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    Ui.dp(uiCtx, if (landscape) 44 else 56),
+                ).apply {
+                    topMargin = Ui.dp(uiCtx, if (landscape) 8 else 36)
                 }
             }
             marqueeView = strip
@@ -88,10 +96,15 @@ object ScrollGuardOverlay {
 
             // 中間互動解鎖區（放進 ScrollView，避免鍵盤彈出時小螢幕被裁切）
             val centerScroll = ScrollView(app).apply { isFillViewport = true }
-            val centerWrap = LinearLayout(app).apply {
+            val centerWrap = LinearLayout(uiCtx).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(Ui.dp(app, 20), Ui.dp(app, 16), Ui.dp(app, 20), Ui.dp(app, 16))
+                setPadding(
+                    Ui.dp(uiCtx, if (landscape) 24 else 20),
+                    Ui.dp(uiCtx, if (landscape) 8 else 16),
+                    Ui.dp(uiCtx, if (landscape) 24 else 20),
+                    Ui.dp(uiCtx, if (landscape) 8 else 16),
+                )
             }
             var focusTarget: EditText? = null
             val card = when (type) {
@@ -126,9 +139,9 @@ object ScrollGuardOverlay {
                     else onStopToHome()
                 }
             }
-            container.addView(stopBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, 56)).apply {
+            container.addView(stopBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, if (landscape) 46 else 56)).apply {
                 marginStart = Ui.dp(app, 20); marginEnd = Ui.dp(app, 20)
-                topMargin = Ui.dp(app, 8); bottomMargin = Ui.dp(app, 32)
+                topMargin = Ui.dp(app, if (landscape) 6 else 8); bottomMargin = Ui.dp(app, if (landscape) 12 else 32)
             })
 
             // 關鍵：模式 2（手打清醒句）不可設 FLAG_NOT_FOCUSABLE，並加 SOFT_INPUT_ADJUST_RESIZE
@@ -137,22 +150,48 @@ object ScrollGuardOverlay {
             } else {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             }
-            val lp = WindowManager.LayoutParams(
+            fun makeLp(windowType: Int) = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                windowType,
                 flags,
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
+                if (Build.VERSION.SDK_INT >= 28) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
                 if (type == ActiveBlockType.PHRASE) {
                     softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                         WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
                 }
             }
 
-            try {
-                manager.addView(container, lp)
+            // 由 AccessibilityService 觸發時優先用 TYPE_ACCESSIBILITY_OVERLAY（層級高於全螢幕遊戲與 Game Booster），
+            // 失敗再 fallback 到 applicationContext 的 TYPE_APPLICATION_OVERLAY。
+            var added = false
+            if (isA11y) {
+                val svcWm = ctx.getSystemService(WindowManager::class.java)
+                if (svcWm != null) {
+                    try {
+                        svcWm.addView(container, makeLp(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY))
+                        wm = svcWm
+                        added = true
+                    } catch (_: Exception) {}
+                }
+            }
+            if (!added && Settings.canDrawOverlays(app)) {
+                val appWm = app.getSystemService(WindowManager::class.java)
+                if (appWm != null) {
+                    try {
+                        appWm.addView(container, makeLp(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY))
+                        wm = appWm
+                        added = true
+                    } catch (_: Exception) {}
+                }
+            }
+
+            if (added) {
                 rootView = container
                 strip.start()
                 focusTarget?.let { et ->
@@ -164,7 +203,7 @@ object ScrollGuardOverlay {
                         } catch (_: Exception) {}
                     }, 180)
                 }
-            } catch (_: Exception) {
+            } else {
                 dismissInternal()
             }
         }

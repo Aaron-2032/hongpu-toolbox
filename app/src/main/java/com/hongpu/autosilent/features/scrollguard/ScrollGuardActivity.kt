@@ -15,7 +15,7 @@ import com.hongpu.autosilent.core.Ui
 import com.hongpu.autosilent.features.bankmode.BankMode
 import com.hongpu.autosilent.features.linerpa.LineRpaAccessibilityService
 
-/** 「防無意識滑動」設定頁（各 App 獨立設定開啟就跳出或滿 N 分鐘跳出，完整支援 Apple／瑞士／粗獷三種風格）。 */
+/** 「防無意識滑動」設定頁（極簡常駐文字＋圓形 i 詳情彈窗，完整支援 Apple／瑞士／粗獷三種風格）。 */
 class ScrollGuardActivity : Activity() {
     private lateinit var masterSw: Switch
     private lateinit var a11yPill: TextView
@@ -39,20 +39,26 @@ class ScrollGuardActivity : Activity() {
     private fun buildUi() {
         val c = this
         val cfg = ScrollGuardPrefs.load(c)
-        val col = Ui.page(c, "防無意識滑動", subtitle = "各 App 可獨立設為「開啟就跳出」或「使用滿 N 分鐘後跳出」")
+        val col = Ui.page(c, "防無意識滑動", subtitle = "開就擋或滿時阻擋")
 
-        // 1. 主開關與權限
-        val g0 = Ui.group(c, col, "開關與權限",
-            "複用小工具箱的無障礙協助工具（不需重複開第二個）。小工具總開關暫停時，防滑動也會一併暫停。")
+        // 1. 開關與權限
+        val g0 = Ui.group(
+            c, col, "開關與權限",
+            info = "• 複用小工具箱的無障礙服務，不需另外開第二個。\n" +
+                "• 實際攔截優先以無障礙最高層級顯示，可蓋過全螢幕遊戲與遊戲工具列。\n" +
+                "• 若顯示「需重開」，請到無障礙設定將「小工具箱」關閉再重新開啟。\n" +
+                "• 懸浮視窗權限用於頁內預覽測試與備援顯示。\n" +
+                "• 小工具總開關暫停時，防滑動也會一併暫停。",
+        )
         masterSw = Ui.switch(c) { on ->
-            if (on && (!hasA11y() || !Settings.canDrawOverlays(c))) {
-                Ui.toast(c, "請先開啟下方「無障礙服務」與「懸浮視窗權限」")
+            if (on && !hasA11y()) {
+                Ui.toast(c, "請先開啟下方「無障礙服務」")
             }
             ScrollGuardPrefs.setEnabled(c, on)
             ScrollGuardRuntime.onConfigChanged(c)
             refresh()
         }
-        g0.add(Ui.row(c, R.drawable.ic_touch, Ui.orange(c), "啟用防無意識滑動", "預設關閉，開啟後依各 App 規則彈出跑馬燈阻擋", masterSw).view)
+        g0.add(Ui.row(c, R.drawable.ic_touch, Ui.orange(c), "啟用防無意識滑動", null, masterSw).view)
 
         a11yPill = Ui.pill(c)
         a11yRow = Ui.row(c, R.drawable.ic_apps, Ui.blue(c), "無障礙服務", null, a11yPill, chevron = true) {
@@ -70,9 +76,14 @@ class ScrollGuardActivity : Activity() {
         }
         g0.add(overlayRow.view)
 
-        // 2. 四個監控 App（各自獨立開關＋觸發時機）
-        val gApps = Ui.group(c, col, "監控 App 與觸發時機",
-            "「開就擋」一打開就跳出阻擋（解鎖放行 3／5 分鐘）；IG／Threads／YouTube 計時模式只計滑動與看影片，打字、私訊、發文時暫停；貓咪大戰爭（台／日／英版）計時模式依停留前景時間累計。離開超過 60 秒自動重置。")
+        // 2. 監控 App
+        val gApps = Ui.group(
+            c, col, "監控 App",
+            info = "• 「開就擋」：一打開就跳出阻擋，解鎖放行 3 或 5 分鐘。\n" +
+                "• IG／Threads／YouTube 計時模式：只計滑動與看影片，打字、私訊、發文時暫停。\n" +
+                "• 貓咪大戰爭（台／日／英版）計時模式：依停留前景時間累計。\n" +
+                "• 離開 App 超過 60 秒自動重置計時。",
+        )
 
         val appVisuals = listOf(
             Triple(GuardApp.INSTAGRAM, R.drawable.ic_apps, Ui.pink(c)),
@@ -97,7 +108,6 @@ class ScrollGuardActivity : Activity() {
                 ScrollGuardRuntime.onConfigChanged(c)
                 refreshAppRow(app)
             }
-            // 6 個選項並排：調精巧字級與單行不折行，三種風格都整齊不裁切
             compactSegment(seg)
 
             val block = LinearLayout(c).apply {
@@ -108,25 +118,34 @@ class ScrollGuardActivity : Activity() {
             gApps.add(block, inset = 0)
         }
 
-        // 3. 互動阻擋方式
-        val gMode = Ui.group(c, col, "互動阻擋方式",
-            "預設三種輪流交替：長按不放（10→20→30 秒遞增，離開 15 分鐘歸零）→ 手打清醒句（禁止貼上，可選續看 3/5 分鐘）→ 心算挑戰（連答 3 題）。")
+        // 3. 阻擋方式
+        val gMode = Ui.group(
+            c, col, "阻擋方式",
+            info = "• 輪流（預設）：三種方式依序交替出現。\n" +
+                "• 長按：長按不放 10 → 20 → 30 秒遞增，離開 15 分鐘後歸零。\n" +
+                "• 清醒句：手打指定句子（禁止貼上），可選續看 3 或 5 分鐘。\n" +
+                "• 心算：連續答對 3 題才解鎖。",
+        )
         val modeSeg = Ui.segmented(c, BlockMode.values().map { it to it.shortLabel }, cfg.mode) { m ->
             ScrollGuardPrefs.setMode(c, m)
             ScrollGuardRuntime.onConfigChanged(c)
         }
         gMode.add(Ui.padded(c, modeSeg, h = 12, vert = 10), inset = 0)
 
-        // 4. 自訂跑馬燈與清醒句
-        val gText = Ui.group(c, col, "自訂跑馬燈與清醒句",
-            "跑馬燈留空時會自動依 App 與模式顯示貼合提示（例如「確定現在要打開貓咪大戰爭嗎？」）；填入文字則一律顯示你的自訂內容。")
-        marqueeEdit = Ui.field(c, "留空＝依 App 自動顯示智慧提示").apply { setText(cfg.customMarqueeText) }
-        phraseEdit = Ui.field(c, "手打清醒句").apply { setText(cfg.phraseText); setSingleLine() }
-        gText.add(Ui.row(c, null, 0, "頂部跑馬燈文字（選填）").view, Ui.dp(c, 16))
+        // 4. 跑馬燈與清醒句
+        val gText = Ui.group(
+            c, col, "跑馬燈與清醒句",
+            info = "• 跑馬燈留空時，會自動依 App 與模式顯示貼合提示（例如「確定現在要打開貓咪大戰爭嗎？」）。\n" +
+                "• 填入自訂文字後，所有攔截畫面一律顯示你的文字。\n" +
+                "• 清醒句用於「手打清醒句」模式，輸入時禁止貼上。",
+        )
+        marqueeEdit = Ui.field(c, "留空＝自動智慧提示").apply { setText(cfg.customMarqueeText) }
+        phraseEdit = Ui.field(c, "輸入清醒句").apply { setText(cfg.phraseText); setSingleLine() }
+        gText.add(Ui.row(c, null, 0, "跑馬燈文字（選填）").view, Ui.dp(c, 16))
         gText.add(marqueeEdit, Ui.dp(c, 16))
-        gText.add(Ui.row(c, null, 0, "模式 2 手打清醒句").view, Ui.dp(c, 16))
+        gText.add(Ui.row(c, null, 0, "手打清醒句").view, Ui.dp(c, 16))
         gText.add(phraseEdit, Ui.dp(c, 16))
-        gText.add(Ui.actionRow(c, "儲存文字設定", Ui.blue(c)) {
+        gText.add(Ui.actionRow(c, "儲存", Ui.blue(c)) {
             ScrollGuardPrefs.setCustomMarqueeText(c, marqueeEdit.text.toString())
             ScrollGuardPrefs.setPhraseText(c, phraseEdit.text.toString())
             textMsg.text = "已儲存"
@@ -135,9 +154,13 @@ class ScrollGuardActivity : Activity() {
         textMsg = Ui.text(c, "", 13f, Ui.label2(c)).apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 6), Ui.dp(c, 16), 0) }
         col.addView(textMsg)
 
-        // 5. 預覽測試三種阻擋
-        val gPreview = Ui.group(c, col, "立即預覽測試",
-            "體驗三種互動阻擋與跑馬燈效果；預覽不會計入今日統計，也不會真的切回桌面。")
+        // 5. 預覽測試
+        val gPreview = Ui.group(
+            c, col, "預覽測試",
+            info = "• 立即體驗三種互動阻擋與跑馬燈效果。\n" +
+                "• 預覽不計入今日統計，也不會真的切回桌面。\n" +
+                "• 預覽測試需要開啟「懸浮視窗權限」。",
+        )
         val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
         fun previewBtn(title: String, color: Int, type: ActiveBlockType) = Ui.tintedButton(c, title, color) {
             if (!Settings.canDrawOverlays(c)) {
@@ -150,22 +173,26 @@ class ScrollGuardActivity : Activity() {
             maxLines = 1
             setPadding(Ui.dp(c, 6), Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 10))
         }
-        val b1 = previewBtn("測試長按", Ui.orange(c), ActiveBlockType.HOLD)
-        val b2 = previewBtn("測試清醒句", Ui.blue(c), ActiveBlockType.PHRASE)
-        val b3 = previewBtn("測試心算", Ui.indigo(c), ActiveBlockType.MATH)
+        val b1 = previewBtn("長按", Ui.orange(c), ActiveBlockType.HOLD)
+        val b2 = previewBtn("清醒句", Ui.blue(c), ActiveBlockType.PHRASE)
+        val b3 = previewBtn("心算", Ui.indigo(c), ActiveBlockType.MATH)
         row.addView(b1, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = Ui.dp(c, 6) })
         row.addView(b2, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = Ui.dp(c, 6) })
         row.addView(b3, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         gPreview.add(Ui.padded(c, row, h = 12, vert = 10), inset = 0)
 
         // 6. 今日統計
-        val gStat = Ui.group(c, col, "今日統計", "跨日自動歸零，僅存於本機。")
+        val gStat = Ui.group(
+            c, col, "今日統計",
+            info = "• 記錄今日的攔截、成功停手回桌面與解鎖續看次數。\n" +
+                "• 跨日自動歸零，資料僅存於本機。",
+        )
         statBlocked = Ui.value(c)
         statStopped = Ui.value(c)
         statUnlocked = Ui.value(c)
-        gStat.add(Ui.row(c, R.drawable.ic_bell_off, Ui.orange(c), "今日攔截次數", null, statBlocked).view)
-        gStat.add(Ui.row(c, R.drawable.ic_sun, Ui.green(c), "成功停手回桌面", null, statStopped).view)
-        gStat.add(Ui.row(c, R.drawable.ic_refresh, Ui.blue(c), "解鎖續看次數", null, statUnlocked).view)
+        gStat.add(Ui.row(c, R.drawable.ic_bell_off, Ui.orange(c), "今日攔截", null, statBlocked).view)
+        gStat.add(Ui.row(c, R.drawable.ic_sun, Ui.green(c), "停手回桌面", null, statStopped).view)
+        gStat.add(Ui.row(c, R.drawable.ic_refresh, Ui.blue(c), "解鎖續看", null, statUnlocked).view)
     }
 
     private fun compactSegment(vg: ViewGroup) {
@@ -194,7 +221,7 @@ class ScrollGuardActivity : Activity() {
         val cfg = ScrollGuardPrefs.load(this)
         val row = appRows[app] ?: return
         val on = cfg.isWatching(app)
-        val sub = if (!on) "已關閉監控" else "目前：${ScrollGuardConfig.limitFullLabel(cfg.limitMinutesFor(app))}"
+        val sub = if (!on) "已關閉" else ScrollGuardConfig.limitShortLabel(cfg.limitMinutesFor(app))
         Ui.setSubtitle(row, sub)
     }
 
@@ -207,13 +234,28 @@ class ScrollGuardActivity : Activity() {
             refreshAppRow(app)
         }
 
-        val a11yOk = hasA11y()
-        Ui.setPill(a11yPill, if (a11yOk) "已開啟" else "未開啟", if (a11yOk) Ui.green(c) else Ui.red(c))
-        Ui.setSubtitle(a11yRow, if (a11yOk) "已連線（與 LINE 抓取共用）" else "點此到無障礙設定開啟「小工具箱」")
+        val live = LineRpaAccessibilityService.instance != null
+        val enabledInSys = BankMode.a11yEnabled(c)
+        when {
+            live -> {
+                Ui.setPill(a11yPill, "已連線", Ui.green(c))
+                val lastPkg = ScrollGuardRuntime.lastDetectedPackage
+                val lastLabel = lastPkg?.let { GuardApp.fromPackage(it)?.label ?: it.substringAfterLast('.') }
+                Ui.setSubtitle(a11yRow, if (lastLabel != null) "最近：$lastLabel" else "運作中")
+            }
+            enabledInSys -> {
+                Ui.setPill(a11yPill, "需重開", Ui.orange(c))
+                Ui.setSubtitle(a11yRow, "請關閉再重開服務")
+            }
+            else -> {
+                Ui.setPill(a11yPill, "未開啟", Ui.red(c))
+                Ui.setSubtitle(a11yRow, "點此開啟")
+            }
+        }
 
         val ovOk = Settings.canDrawOverlays(c)
         Ui.setPill(overlayPill, if (ovOk) "已允許" else "未允許", if (ovOk) Ui.green(c) else Ui.orange(c))
-        Ui.setSubtitle(overlayRow, if (ovOk) "可顯示跑馬燈與互動阻擋" else "點此允許「顯示在其他應用程式上層」")
+        Ui.setSubtitle(overlayRow, if (ovOk) "預覽與備援" else "點此開啟")
 
         val st = ScrollGuardPrefs.stats(c)
         statBlocked.text = "${st.blocked} 次"

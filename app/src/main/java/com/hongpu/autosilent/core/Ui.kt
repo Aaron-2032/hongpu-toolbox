@@ -1,6 +1,7 @@
 package com.hongpu.autosilent.core
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -420,8 +421,60 @@ object Ui {
         return col
     }
 
+    /** 圓形 i 資訊圖示按鈕（36dp 點擊區，點開顯示該區塊詳細說明，適配三種主題風格）。 */
+    fun infoButton(ctx: Context, title: String, message: String): View {
+        val t = theme(ctx)
+        val circle = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            when (t) {
+                AppTheme.APPLE -> {
+                    setColor(Color.TRANSPARENT)
+                    setStroke(maxOf(2, dpf(ctx, 1.5f).toInt()), label2(ctx))
+                }
+                AppTheme.SWISS -> {
+                    setColor(Color.TRANSPARENT)
+                    setStroke(maxOf(2, dpf(ctx, 1.6f).toInt()), AppThemeLogic.SWISS_INK)
+                }
+                AppTheme.BRUTAL -> {
+                    setColor(AppThemeLogic.BRUTAL_YELLOW)
+                    setStroke(maxOf(2, dpf(ctx, 1.8f).toInt()), AppThemeLogic.BRUTAL_INK)
+                }
+            }
+        }
+        val fg = when (t) {
+            AppTheme.APPLE -> label2(ctx)
+            AppTheme.SWISS -> AppThemeLogic.SWISS_INK
+            AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+        }
+        val glyph = TextView(ctx).apply {
+            text = "i"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextColor(fg)
+            typeface = Typeface.create("serif", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = circle
+        }
+        return FrameLayout(ctx).apply {
+            val touch = dp(ctx, 36)
+            layoutParams = LinearLayout.LayoutParams(touch, touch)
+            background = pressable(ctx, null, dpf(ctx, 18f))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "$title 說明"
+            addView(glyph, FrameLayout.LayoutParams(dp(ctx, 21), dp(ctx, 21), Gravity.CENTER))
+            setOnClickListener {
+                AlertDialog.Builder(ctx)
+                    .setTitle(title)
+                    .setMessage(message)
+                    .setPositiveButton("知道了", null)
+                    .show()
+            }
+        }
+    }
+
     /** 分組：依主題渲染為圓角白卡（Apple）／直角分割網格（瑞士）／粗黑框硬陰影卡（粗獷）。 */
-    class Group(val ctx: Context, parent: LinearLayout, header: String?, footer: String?) {
+    class Group(val ctx: Context, parent: LinearLayout, header: String?, footer: String?, info: String? = null) {
         private val t = theme(ctx)
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -444,9 +497,22 @@ object Ui {
         init {
             when (t) {
                 AppTheme.APPLE -> {
-                    if (header != null) parent.addView(text(ctx, header.uppercase(), 13f, label2(ctx)).apply {
-                        setPadding(dp(ctx, 16), dp(ctx, 26), dp(ctx, 16), dp(ctx, 7)); letterSpacing = 0.02f
-                    }) else parent.addView(View(ctx), LinearLayout.LayoutParams(1, dp(ctx, 22)))
+                    if (header != null) {
+                        val tv = text(ctx, header.uppercase(), 13f, label2(ctx)).apply { letterSpacing = 0.02f }
+                        if (info != null) {
+                            val hdr = LinearLayout(ctx).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(ctx, 16), dp(ctx, 18), dp(ctx, 6), dp(ctx, 2))
+                                addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                                addView(infoButton(ctx, header, info))
+                            }
+                            parent.addView(hdr, mp())
+                        } else {
+                            tv.setPadding(dp(ctx, 16), dp(ctx, 26), dp(ctx, 16), dp(ctx, 7))
+                            parent.addView(tv)
+                        }
+                    } else parent.addView(View(ctx), LinearLayout.LayoutParams(1, dp(ctx, 22)))
                     parent.addView(card, mp())
                     footerView = if (footer != null) text(ctx, footer, 13f, label2(ctx)).apply {
                         setPadding(dp(ctx, 16), dp(ctx, 7), dp(ctx, 16), 0)
@@ -454,9 +520,20 @@ object Ui {
                 }
                 AppTheme.SWISS -> {
                     if (header != null) {
-                        parent.addView(text(ctx, header.uppercase(), 12f, AppThemeLogic.SWISS_INK, bold = true).apply {
-                            setPadding(0, dp(ctx, 24), 0, dp(ctx, 6)); letterSpacing = 0.1f
-                        })
+                        val tv = text(ctx, header.uppercase(), 12f, AppThemeLogic.SWISS_INK, bold = true).apply { letterSpacing = 0.1f }
+                        if (info != null) {
+                            val hdr = LinearLayout(ctx).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(0, dp(ctx, 16), 0, dp(ctx, 2))
+                                addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                                addView(infoButton(ctx, header, info))
+                            }
+                            parent.addView(hdr, mp())
+                        } else {
+                            tv.setPadding(0, dp(ctx, 24), 0, dp(ctx, 6))
+                            parent.addView(tv)
+                        }
                     } else {
                         parent.addView(View(ctx), LinearLayout.LayoutParams(1, dp(ctx, 18)))
                     }
@@ -476,9 +553,21 @@ object Ui {
                             setPadding(dp(ctx, 8), dp(ctx, 3), dp(ctx, 8), dp(ctx, 3))
                             letterSpacing = 0.08f
                         }
-                        parent.addView(badge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            topMargin = dp(ctx, 22); bottomMargin = dp(ctx, 6)
-                        })
+                        if (info != null) {
+                            val hdr = LinearLayout(ctx).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(0, dp(ctx, 16), 0, dp(ctx, 2))
+                                addView(badge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                                addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+                                addView(infoButton(ctx, header, info))
+                            }
+                            parent.addView(hdr, mp())
+                        } else {
+                            parent.addView(badge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                topMargin = dp(ctx, 22); bottomMargin = dp(ctx, 6)
+                            })
+                        }
                     } else {
                         parent.addView(View(ctx), LinearLayout.LayoutParams(1, dp(ctx, 18)))
                     }
@@ -498,7 +587,8 @@ object Ui {
         }
     }
 
-    fun group(ctx: Context, parent: LinearLayout, header: String? = null, footer: String? = null) = Group(ctx, parent, header, footer)
+    fun group(ctx: Context, parent: LinearLayout, header: String? = null, footer: String? = null, info: String? = null) =
+        Group(ctx, parent, header, footer, info)
 
     /** 圓角方形彩色圖示（Apple）／2dp 純黑框直角色塊圖示（粗獷）；瑞士風不使用裝飾圖示泡泡。 */
     fun badge(ctx: Context, icon: Int, tint: Int, size: Int = 30) = FrameLayout(ctx).apply {

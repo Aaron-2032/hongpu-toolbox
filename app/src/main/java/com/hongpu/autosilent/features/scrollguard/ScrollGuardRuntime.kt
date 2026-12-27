@@ -9,7 +9,6 @@ import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -27,6 +26,10 @@ object ScrollGuardRuntime {
     private var screenReceiver: BroadcastReceiver? = null
     private var lastClassName: String? = null
     private var lastPackageName: String? = null
+    @Volatile var lastDetectedPackage: String? = null
+        private set
+    @Volatile var lastEventAtMs: Long = 0L
+        private set
     private var activeBlockType: ActiveBlockType? = null
     private var tickerRunning = false
 
@@ -81,21 +84,39 @@ object ScrollGuardRuntime {
     fun onAccessibilityEvent(svc: AccessibilityService, event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString()
-        // 忽略自家懸浮層／設定頁觸發的事件，避免在模式 2 打字時誤判離開目標 App
-        if (pkg == svc.packageName) return
+        // 忽略自家懸浮層／系統 UI／Google Play Games／Samsung Game Booster 浮層，避免蓋掉遊戲前景狀態
+        if (TransientOverlayFilter.isIgnoredPackage(pkg, svc.packageName)) return
+        val now = System.currentTimeMillis()
+        if (!pkg.isNullOrEmpty()) {
+            lastDetectedPackage = pkg
+            lastEventAtMs = now
+        }
         val cfg = ScrollGuardPrefs.load(svc)
         if (!cfg.enabled || BankMode.isOn(svc)) return
 
-        val now = System.currentTimeMillis()
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                if (!pkg.isNullOrEmpty() && pkg != "com.android.systemui") {
+                if (!pkg.isNullOrEmpty()) {
                     lastPackageName = pkg
                     lastClassName = event.className?.toString()
                     val entered = GuardApp.fromPackage(pkg)
                     // 設為「開啟就跳出」的 App：一進入視窗立刻評估並彈出阻擋，不必等下一次 1 秒 tick
                     if (entered != null && cfg.isWatching(entered) && cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE) {
                         main.post { step(svc) }
+                    }
+                }
+            }
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                // 部分全螢幕遊戲／跨進程切換時 TYPE_WINDOW_STATE_CHANGED 可能漏發，
+                // 補抓受監控 App 的內容事件（只在 package 變化時更新，維持輕量）
+                if (!pkg.isNullOrEmpty() && pkg != lastPackageName) {
+                    val entered = GuardApp.fromPackage(pkg)
+                    if (entered != null && cfg.isWatching(entered)) {
+                        lastPackageName = pkg
+                        lastClassName = event.className?.toString()
+                        if (cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE && !engine.blocking) {
+                            main.post { step(svc) }
+                        }
                     }
                 }
             }
@@ -132,10 +153,6 @@ object ScrollGuardRuntime {
             activeBlockType = null
         } else if (out.shouldTriggerBlock) {
             val app = out.triggeredApp ?: return
-            if (!Settings.canDrawOverlays(svc)) {
-                engine.onDismissedExternally()
-                return
-            }
             triggerRealOverlay(svc, cfg, app, out.triggeredImmediate)
         }
     }
@@ -209,34 +226,38 @@ object ScrollGuardRuntime {
         }
 
         var imeVisible = false
-        var appRoot: AccessibilityNodeInfo? = null
-        var activePkg: String? = null
+        val snapshots = ArrayList<AppWindowSnapshot>(6)
+        val rootsByPkg = HashMap<String, AccessibilityNodeInfo>(6)
         try {
             for (w in svc.windows) {
                 when (w.type) {
                     AccessibilityWindowInfo.TYPE_INPUT_METHOD -> imeVisible = true
                     AccessibilityWindowInfo.TYPE_APPLICATION -> {
-                        val r = w.root ?: continue
-                        val p = r.packageName?.toString()
-                        if (p != svc.packageName && (appRoot == null || w.isActive || w.isFocused)) {
-                            appRoot = r
-                            activePkg = p
+                        val r = try { w.root } catch (_: Exception) { null }
+                        val p = r?.packageName?.toString()
+                        snapshots.add(AppWindowSnapshot(packageName = p, isActiveOrFocused = w.isActive || w.isFocused, hasRoot = r != null))
+                        if (r != null && p != null && (w.isActive || w.isFocused || !rootsByPkg.containsKey(p))) {
+                            rootsByPkg[p] = r
                         }
                     }
                 }
             }
         } catch (_: Exception) {}
 
-        if (appRoot == null) {
-            val r = try { svc.rootInActiveWindow } catch (_: Exception) { null }
-            val p = r?.packageName?.toString()
-            if (p != null && p != svc.packageName) {
-                appRoot = r
-                activePkg = p
-            }
+        val activeRoot = try { svc.rootInActiveWindow } catch (_: Exception) { null }
+        val activeRootPkg = activeRoot?.packageName?.toString()
+        val pkg = ForegroundWindowResolver.resolve(
+            appWindows = snapshots,
+            rootInActiveWindowPkg = activeRootPkg,
+            lastPackageName = lastPackageName,
+            ownPkg = svc.packageName,
+        )
+        val appRoot: AccessibilityNodeInfo? = when {
+            pkg == null -> null
+            rootsByPkg.containsKey(pkg) -> rootsByPkg[pkg]
+            activeRootPkg == pkg -> activeRoot
+            else -> null
         }
-
-        val pkg = activePkg ?: lastPackageName
         val app = GuardApp.fromPackage(pkg)
         val focused = try { appRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } catch (_: Exception) { null }
         val editableFocused = focused != null && (focused.isEditable ||

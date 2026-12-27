@@ -6,6 +6,7 @@
 > 2026-12-24 補記：v2.23（versionCode 25）新增「台大圖書館入館 QR」（`features/library/`）：`POST https://sms.lib.ntu.edu.tw/rest/ntu/member/api/verificationLogs/line?snsId=<lineid>` 不需 authToken，回傳 `code`（QR 內容）與 `validDate`（`yyyy/MM/dd HH:mm:ss`，台灣時間，約 60 秒後到期）。單元測試 267 個。
 > 2026-12-27 補記：v2.24（versionCode 26）新增「防無意識滑動」（`features/scrollguard/`）：共用 `LineRpaAccessibilityService`，區分滑動／看片與打字／DM／發文，滿時彈出跑馬燈＋三種輪流互動阻擋（長按 10→20→30s／手打清醒句禁貼上／心算 3 題），單元測試 277 個。
 > 2026-12-27 補記：v2.25（versionCode 27）擴充「防無意識滑動」：新增貓咪大戰爭（台／日／英三版 package，預設開啟就跳出），四個 App 皆可獨立設為「開啟就跳出」或「滿 1/2/3/5/10 分鐘跳出」，跑馬燈預設文案依情境智慧適配，單元測試 281 個。
+> 2026-12-27 補記：v2.26（versionCode 28）修復「防無意識滑動」在三星 One UI 7 全螢幕遊戲（貓咪大戰爭）未觸發阻擋（`TYPE_ACCESSIBILITY_OVERLAY`、`ForegroundWindowResolver`、`TransientOverlayFilter`、橫向版面、無障礙即時診斷），並精簡設定頁文字改用圓形 `i` 資訊彈窗（`Ui.infoButton`），單元測試 284 個。
 > 相關文件：`CLAUDE.md`（快速導覽）、`docs/SEARCH_ALGORITHM_EVAL.md`（搜歌演算法評估）、`docs/MARKET_RESEARCH.md`（市場與政策調查）。
 
 ## 0. 先讀這 5 點

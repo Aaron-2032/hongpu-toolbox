@@ -433,3 +433,73 @@ object MathChallengeLogic {
     fun isCorrect(problem: MathProblem, input: String): Boolean =
         input.trim().toIntOrNull() == problem.answer
 }
+
+
+/** 暫態系統／遊戲覆蓋套件過濾（Google Play Games 橫幅、Samsung Game Booster 等）。 */
+object TransientOverlayFilter {
+    private val IGNORED = setOf(
+        "com.android.systemui",
+        "com.google.android.gms",
+        "com.google.android.play.games",
+        "com.samsung.android.game.gametools",
+        "com.samsung.android.game.gos",
+        "com.samsung.android.game.gamehome",
+        "com.samsung.android.app.cocktailbarservice",
+    )
+
+    /** 忽略自家 App 與暫態覆蓋套件；桌面 Launcher 與一般 App 不可忽略，確保切離目標 App 時正常解除。 */
+    fun isIgnoredPackage(pkg: String?, ownPkg: String): Boolean {
+        if (pkg.isNullOrBlank()) return true
+        return pkg == ownPkg || pkg in IGNORED
+    }
+}
+
+/** 視窗快照（供純邏輯 ForegroundWindowResolver 解析前景套件，避免背景視窗劫持）。 */
+data class AppWindowSnapshot(
+    val packageName: String?,
+    val isActiveOrFocused: Boolean,
+    val hasRoot: Boolean,
+)
+
+/**
+ * 決定目前真正的前景套件：
+ * 1. 先看有 isActive || isFocused 的應用視窗：
+ *    - 若有非忽略套件且 hasRoot，直接採用。
+ *    - 若存在 isActive || isFocused 的應用視窗但 root == null（全螢幕原生遊戲 OpenGL/SurfaceView 非常常見），
+ *      絕不可退回抓背景非作用中視窗（例如背後的 Play 商店或 One UI 桌面），應改看 rootInActiveWindow 或 lastPackageName！
+ * 2. 否則再看 rootInActiveWindow（非忽略套件）。
+ * 3. 若無作用中視窗（僅有一般背景視窗），才退回非忽略的背景視窗，最後才是 lastPackageName。
+ */
+object ForegroundWindowResolver {
+    fun resolve(
+        appWindows: List<AppWindowSnapshot>,
+        rootInActiveWindowPkg: String?,
+        lastPackageName: String?,
+        ownPkg: String,
+    ): String? {
+        val activeWindows = appWindows.filter { it.isActiveOrFocused }
+        // 1. 作用中視窗若有明確的非忽略套件，優先採用
+        val activeWithPkg = activeWindows.firstOrNull {
+            it.hasRoot && !TransientOverlayFilter.isIgnoredPackage(it.packageName, ownPkg)
+        }
+        if (activeWithPkg != null) return activeWithPkg.packageName
+
+        // 2. rootInActiveWindow 若為非忽略套件，採用
+        if (!TransientOverlayFilter.isIgnoredPackage(rootInActiveWindowPkg, ownPkg)) {
+            return rootInActiveWindowPkg
+        }
+
+        // 3. 若存在作用中視窗（但 root == null 或屬暫態覆蓋），絕不可抓背後非作用中的 Play 商店／桌面冒充前景
+        val hasOpaqueActiveWindow = activeWindows.any { !it.hasRoot || TransientOverlayFilter.isIgnoredPackage(it.packageName, ownPkg) }
+        if (hasOpaqueActiveWindow) {
+            return lastPackageName?.takeUnless { TransientOverlayFilter.isIgnoredPackage(it, ownPkg) }
+        }
+
+        // 4. 沒有任何作用中視窗時，才退回非忽略的一般視窗，最後再退回 lastPackageName
+        val fallbackWindow = appWindows.firstOrNull {
+            it.hasRoot && !TransientOverlayFilter.isIgnoredPackage(it.packageName, ownPkg)
+        }
+        return fallbackWindow?.packageName
+            ?: lastPackageName?.takeUnless { TransientOverlayFilter.isIgnoredPackage(it, ownPkg) }
+    }
+}

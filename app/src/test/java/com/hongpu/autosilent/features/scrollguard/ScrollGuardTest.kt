@@ -276,4 +276,95 @@ class ScrollGuardTest {
             assertFalse(MathChallengeLogic.isCorrect(p, ""))
         }
     }
+
+    @Test fun fullscreenGameWithNullActiveRootDoesNotFallBackToBackgroundLauncherOrStore() {
+        val own = "com.hongpu.autosilent"
+        val gamePkg = "jp.co.ponos.battlecatstw"
+        val appWindows = listOf(
+            // 貓咪大戰爭全螢幕 OpenGL 視窗：isActive=true 但 w.root == null
+            AppWindowSnapshot(packageName = null, isActiveOrFocused = true, hasRoot = false),
+            // 背景尚未退場的 Play 商店與 One UI 桌面（非 active）
+            AppWindowSnapshot(packageName = "com.android.vending", isActiveOrFocused = false, hasRoot = true),
+            AppWindowSnapshot(packageName = "com.sec.android.app.launcher", isActiveOrFocused = false, hasRoot = true),
+        )
+        val resolved = ForegroundWindowResolver.resolve(
+            appWindows = appWindows,
+            rootInActiveWindowPkg = null,
+            lastPackageName = gamePkg,
+            ownPkg = own,
+        )
+        assertEquals(gamePkg, resolved)
+
+        // 確認解析出的 package 能讓 ScrollGuardEngine 立即觸發「開就擋」
+        val cls = ContextClassifier.classifyWithApp(ScreenContext(resolved), defaultCfg.watchedApps)
+        assertEquals(ScreenActivity.ACTIVE_VIDEO, cls.activity)
+        assertEquals(GuardApp.BATTLE_CATS, cls.app)
+
+        val e = ScrollGuardEngine(initialDayKey = "2026-12-27")
+        val out = e.tick(10_000L, "2026-12-27", cls, defaultCfg)
+        assertTrue(out.shouldTriggerBlock)
+        assertEquals(GuardApp.BATTLE_CATS, out.triggeredApp)
+        assertTrue(out.triggeredImmediate)
+    }
+
+    @Test fun playGamesAndSamsungGameBoosterOverlaysAreIgnoredAndDoNotDismissBlock() {
+        val own = "com.hongpu.autosilent"
+        val gamePkg = "jp.co.ponos.battlecatstw"
+        val transientPkgs = listOf(
+            "com.google.android.play.games",
+            "com.google.android.gms",
+            "com.samsung.android.game.gametools",
+            "com.samsung.android.game.gos",
+            "com.samsung.android.game.gamehome",
+            "com.samsung.android.app.cocktailbarservice",
+            "com.android.systemui",
+            own,
+        )
+        for (tp in transientPkgs) {
+            assertTrue("should ignore $tp", TransientOverlayFilter.isIgnoredPackage(tp, own))
+            val resolved = ForegroundWindowResolver.resolve(
+                appWindows = listOf(
+                    AppWindowSnapshot(packageName = tp, isActiveOrFocused = true, hasRoot = true),
+                    AppWindowSnapshot(packageName = "com.sec.android.app.launcher", isActiveOrFocused = false, hasRoot = true),
+                ),
+                rootInActiveWindowPkg = tp,
+                lastPackageName = gamePkg,
+                ownPkg = own,
+            )
+            assertEquals("transient $tp must keep $gamePkg", gamePkg, resolved)
+        }
+    }
+
+    @Test fun switchingToRealLauncherOrChromeIsNotIgnoredAndDismissesActiveBlock() {
+        val own = "com.hongpu.autosilent"
+        val gamePkg = "jp.co.ponos.battlecatstw"
+        assertFalse(TransientOverlayFilter.isIgnoredPackage("com.sec.android.app.launcher", own))
+        assertFalse(TransientOverlayFilter.isIgnoredPackage("com.android.chrome", own))
+
+        val toLauncher = ForegroundWindowResolver.resolve(
+            appWindows = listOf(AppWindowSnapshot(packageName = "com.sec.android.app.launcher", isActiveOrFocused = true, hasRoot = true)),
+            rootInActiveWindowPkg = "com.sec.android.app.launcher",
+            lastPackageName = gamePkg,
+            ownPkg = own,
+        )
+        assertEquals("com.sec.android.app.launcher", toLauncher)
+
+        val toChrome = ForegroundWindowResolver.resolve(
+            appWindows = listOf(AppWindowSnapshot(packageName = "com.android.chrome", isActiveOrFocused = true, hasRoot = true)),
+            rootInActiveWindowPkg = "com.android.chrome",
+            lastPackageName = gamePkg,
+            ownPkg = own,
+        )
+        assertEquals("com.android.chrome", toChrome)
+
+        val e = ScrollGuardEngine(initialDayKey = "2026-12-27")
+        val gameCls = ContextClassifier.classifyWithApp(ScreenContext(gamePkg), defaultCfg.watchedApps)
+        assertTrue(e.tick(10_000L, "2026-12-27", gameCls, defaultCfg).shouldTriggerBlock)
+        assertTrue(e.blocking)
+
+        val homeCls = ContextClassifier.classifyWithApp(ScreenContext(toLauncher), defaultCfg.watchedApps)
+        val out = e.tick(11_000L, "2026-12-27", homeCls, defaultCfg)
+        assertTrue(out.shouldDismissBlock)
+        assertFalse(e.blocking)
+    }
 }
