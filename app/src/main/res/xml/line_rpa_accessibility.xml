@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- LINE 抓取：只接收官方 LINE App 的事件；只在使用者按「抓取」時讀取畫面並往上捲動 -->
+<!-- 共用無障礙服務：供 LINE 抓取（按抓取時才讀 LINE 畫面）與防無意識滑動（僅偵測 IG／Threads／YouTube 滑動與看片）共用 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/line_rpa_accessibility_desc"
     android:summary="@string/line_rpa_accessibility_summary"
-    android:packageNames="jp.naver.line.android"
-    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewScrolled|typeViewFocused"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
-    android:notificationTimeout="300"
+    android:notificationTimeout="150"
     android:settingsActivity="com.hongpu.autosilent.features.linerpa.LineRpaActivity" />

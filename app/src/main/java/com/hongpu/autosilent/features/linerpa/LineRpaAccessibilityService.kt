@@ -53,7 +53,7 @@ class LineRpaAccessibilityService : AccessibilityService() {
         fun shutdownForBankMode(selfDisable: Boolean) {
             val s = instance ?: return
             s.main.post {
-                try { s.main.removeCallbacksAndMessages(null); s.removeFloat() } catch (_: Exception) {}
+                try { s.main.removeCallbacksAndMessages(null); s.removeFloat(); com.hongpu.autosilent.features.scrollguard.ScrollGuardRuntime.stop() } catch (_: Exception) {}
                 if (selfDisable) try { s.disableSelf() } catch (_: Exception) {}
             }
         }
@@ -75,18 +75,22 @@ class LineRpaAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         worker = Handler(HandlerThread("line-rpa").apply { start() }.looper)
+        com.hongpu.autosilent.features.scrollguard.ScrollGuardRuntime.onServiceConnected(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // 只收 LINE 的視窗切換事件：用來決定要不要顯示懸浮抓取鈕
+        // 1. LINE 抓取：只看 LINE 的視窗切換事件，決定要不要顯示懸浮抓取鈕
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && LineRpa.floatEnabled(this) && floatView == null) {
             if (event.packageName == LineNotif.LINE_PKG) { updateFloat(true); main.removeCallbacks(poll); main.postDelayed(poll, 1500) }
         }
+        // 2. 防無意識滑動：僅在啟用時偵測 IG／Threads／YouTube 的滑動與看片
+        com.hongpu.autosilent.features.scrollguard.ScrollGuardRuntime.onAccessibilityEvent(this, event)
     }
 
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        com.hongpu.autosilent.features.scrollguard.ScrollGuardRuntime.onServiceDisconnected()
         removeFloat(); instance = null
         try { worker.looper.quitSafely() } catch (_: Exception) {}
         super.onDestroy()

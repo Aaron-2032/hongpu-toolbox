@@ -259,6 +259,11 @@
         </receiver>
         <receiver android:name=".features.library.LibraryQrExpiryReceiver" android:exported="false" />
 
+        <!-- 防無意識滑動：設定與預覽頁（共用現有無障礙服務） -->
+        <activity android:name=".features.scrollguard.ScrollGuardActivity"
+            android:label="防無意識滑動" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <receiver android:name=".AlarmReceiver" android:exported="false" />
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

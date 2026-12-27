@@ -216,4 +216,27 @@ class ScreenshotTest {
         com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.BRUTAL)
         shoot("library_brutal_night", com.hongpu.autosilent.features.library.LibraryQrActivity::class.java)
     }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun scrollGuard() {
+        val app = RuntimeEnvironment.getApplication()
+        val themes = listOf(
+            "apple" to com.hongpu.autosilent.core.AppTheme.APPLE,
+            "swiss" to com.hongpu.autosilent.core.AppTheme.SWISS,
+            "brutal" to com.hongpu.autosilent.core.AppTheme.BRUTAL,
+        )
+        com.hongpu.autosilent.features.scrollguard.ScrollGuardPrefs.setEnabled(app, true)
+        for ((n, t) in themes) {
+            com.hongpu.autosilent.core.ThemePrefs.set(app, t)
+            shoot("home8_$n", MainActivity::class.java)
+            shoot("scrollguard_$n", com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java)
+        }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-night-xxhdpi") fun scrollGuardNight() {
+        val app = RuntimeEnvironment.getApplication()
+        com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.SWISS)
+        shoot("scrollguard_swiss_night", com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java)
+        com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.BRUTAL)
+        shoot("scrollguard_brutal_night", com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java)
+    }
 }
