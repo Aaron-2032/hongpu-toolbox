@@ -23,6 +23,8 @@
     <uses-permission android:name="android.permission.SET_MEDIA_KEY_LISTENER" tools:ignore="ProtectedPermissions" />
     <!-- 小工具總開關（選用）：使用者用 ADB 授權一次後，才能自動開關協助工具與 USB 偵錯 -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <!-- 小工具總開關自動恢復：離開指定 App 後偵測前景切換 -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 台大圖書館入館 QR：點小工具時調最亮、刷完／到期切回自動亮度 -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
@@ -33,6 +35,11 @@
     <!-- Android 11+ 套件可見性：找語音辨識服務、Spotify -->
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <!-- 自動暫停名單：列出手機上可啟動的已安裝 App -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <package android:name="com.spotify.music" />
         <!-- LINE 抓取：分享給 Grok -->
         <package android:name="ai.x.grok" />
@@ -220,6 +227,7 @@
         <!-- 小工具總開關：設定頁、切換用透明畫面（不公開，其他 App 叫不到）、快速設定磚 -->
         <activity android:name=".features.bankmode.BankModeActivity"
             android:label="小工具總開關" android:exported="false" />
+        <activity android:name=".features.bankmode.AutoPausePickerActivity" android:label="自動暫停名單" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".features.bankmode.BankModeToggleActivity"
             android:exported="false" android:theme="@style/TranslucentTheme"
             android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity=".bankmode" />

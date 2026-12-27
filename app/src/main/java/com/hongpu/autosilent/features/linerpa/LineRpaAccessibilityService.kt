@@ -79,6 +79,8 @@ class LineRpaAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // 0. 小工具總開關自動暫停：一偵測進入名單內 App 立刻暫停（優先於所有其他監聽）
+        if (com.hongpu.autosilent.features.bankmode.BankModeAutoWatcher.onAccessibilityEvent(this, event)) return
         // 1. LINE 抓取：只看 LINE 的視窗切換事件，決定要不要顯示懸浮抓取鈕
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && LineRpa.floatEnabled(this) && floatView == null) {
             if (event.packageName == LineNotif.LINE_PKG) { updateFloat(true); main.removeCallbacks(poll); main.postDelayed(poll, 1500) }

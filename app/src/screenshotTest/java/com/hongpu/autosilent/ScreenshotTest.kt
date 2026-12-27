@@ -239,4 +239,29 @@ class ScreenshotTest {
         com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.BRUTAL)
         shoot("scrollguard_brutal_night", com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java)
     }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun bankModeAuto() {
+        val app = RuntimeEnvironment.getApplication()
+        val themes = listOf(
+            "apple" to com.hongpu.autosilent.core.AppTheme.APPLE,
+            "swiss" to com.hongpu.autosilent.core.AppTheme.SWISS,
+            "brutal" to com.hongpu.autosilent.core.AppTheme.BRUTAL,
+        )
+        com.hongpu.autosilent.features.bankmode.BankMode.setAutoPausePackages(
+            app,
+            setOf("com.example.app1", "com.example.app2", "com.example.app3"),
+        )
+        for ((n, t) in themes) {
+            com.hongpu.autosilent.core.ThemePrefs.set(app, t)
+            shoot("bankmode_v227_$n", com.hongpu.autosilent.features.bankmode.BankModeActivity::class.java)
+        }
+        // 同步拍一張總開關暫停時 ScrollGuardActivity 的橘紅提醒列
+        com.hongpu.autosilent.features.bankmode.BankMode.prefs(app).edit().putBoolean("on", true).putBoolean("auto_paused", false).apply()
+        com.hongpu.autosilent.features.scrollguard.ScrollGuardPrefs.setEnabled(app, true)
+        for ((n, t) in themes) {
+            com.hongpu.autosilent.core.ThemePrefs.set(app, t)
+            shoot("scrollguard_paused_$n", com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java)
+        }
+        com.hongpu.autosilent.features.bankmode.BankMode.prefs(app).edit().putBoolean("on", false).putBoolean("auto_paused", false).apply()
+    }
 }

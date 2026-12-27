@@ -1,5 +1,6 @@
 package com.hongpu.autosilent.features.bankmode
 
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.provider.Settings
 import android.service.quicksettings.TileService
 import com.hongpu.autosilent.R
@@ -25,8 +27,60 @@ object BankMode {
 
     fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     fun isOn(c: Context) = prefs(c).getBoolean("on", false)
+    fun isAutoPaused(c: Context) = isOn(c) && prefs(c).getBoolean("auto_paused", false)
+    fun autoPausedPkg(c: Context): String? = if (isAutoPaused(c)) prefs(c).getString("auto_paused_pkg", null) else null
     fun alsoTurnOffDebug(c: Context) = prefs(c).getBoolean("also_debug", true)
     fun setAlsoTurnOffDebug(c: Context, on: Boolean) = prefs(c).edit().putBoolean("also_debug", on).apply()
+
+    fun autoPauseEnabled(c: Context) = prefs(c).getBoolean("auto_enabled", true)
+    fun setAutoPauseEnabled(c: Context, on: Boolean) = prefs(c).edit().putBoolean("auto_enabled", on).apply()
+
+    fun autoPausePackages(c: Context): Set<String> =
+        prefs(c).getStringSet("auto_pkgs", emptySet()).orEmpty()
+            .filter { it.isNotBlank() && it != c.packageName }.toSet()
+
+    fun setAutoPausePackages(c: Context, pkgs: Set<String>) {
+        val clean = pkgs.filter { it.isNotBlank() && it != c.packageName }.toSet()
+        prefs(c).edit().putStringSet("auto_pkgs", clean).apply()
+    }
+
+    fun toggleAutoPausePackage(c: Context, pkg: String, selected: Boolean) {
+        if (pkg.isBlank() || pkg == c.packageName) return
+        val next = autoPausePackages(c).toMutableSet()
+        if (selected) next.add(pkg) else next.remove(pkg)
+        setAutoPausePackages(c, next)
+    }
+
+    fun resumeDelaySeconds(c: Context): Int =
+        AutoPauseConfig.sanitizeDelay(prefs(c).getInt("auto_delay_sec", AutoPauseConfig.DEFAULT_DELAY_SECONDS))
+
+    fun setResumeDelaySeconds(c: Context, seconds: Int) {
+        prefs(c).edit().putInt("auto_delay_sec", AutoPauseConfig.sanitizeDelay(seconds)).apply()
+    }
+
+    fun autoPauseConfig(c: Context) = AutoPauseConfig(
+        enabled = autoPauseEnabled(c),
+        watchedPackages = autoPausePackages(c),
+        resumeDelaySeconds = resumeDelaySeconds(c),
+    )
+
+    fun hasUsageAccess(c: Context): Boolean {
+        val ops = c.getSystemService(AppOpsManager::class.java) ?: return false
+        return try {
+        val mode = if (Build.VERSION.SDK_INT >= 29) {
+            ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.packageName)
+        }
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun usageAccessSettingsIntent(): Intent =
+        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun canWriteSecure(c: Context) = c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
 
@@ -53,7 +107,12 @@ object BankMode {
     /** 切換。回傳要顯示的訊息，以及（沒有權限時）要打開的設定頁。 */
     fun toggle(c: Context): Result = if (isOn(c)) disable(c) else enable(c)
 
-    fun enable(c: Context): Result {
+    fun enable(c: Context): Result = performPause(c, auto = false, triggeredPkg = null)
+
+    /** 進入自動暫停名單內的 App 時由系統靜默觸發：不發打擾通知，並啟動離開後自動恢復監看器。 */
+    fun enableAuto(c: Context, triggeredPkg: String): Result = performPause(c, auto = true, triggeredPkg = triggeredPkg)
+
+    private fun performPause(c: Context, auto: Boolean, triggeredPkg: String?): Result {
         val st = state(c)
         val plan = BankModePlanner.enable(st)
         val cr = c.contentResolver
@@ -74,15 +133,32 @@ object BankMode {
             if (plan.turnOffAdb) { Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 0); offAdb = true }
         } catch (_: Exception) {}
         // 不寫 DEVELOPMENT_SETTINGS_ENABLED：App 關得掉但開不回來
-        prefs(c).edit().putBoolean("on", true).putBoolean("a11y_was_on", plan.saved.a11yWasOn)
+        val ed = prefs(c).edit().putBoolean("on", true).putBoolean("a11y_was_on", plan.saved.a11yWasOn)
             .putBoolean("off_adb", offAdb).putBoolean("off_adb_wifi", offWifi).putBoolean("off_dev", false)
-            .putLong("since", System.currentTimeMillis()).apply()
-        showReminder(c)
+            .putBoolean("auto_paused", auto)
+            .putLong("since", System.currentTimeMillis())
+        if (auto && !triggeredPkg.isNullOrBlank()) ed.putString("auto_paused_pkg", triggeredPkg)
+        else ed.remove("auto_paused_pkg")
+        ed.apply()
+
+        if (auto) {
+            BankModeAutoWatcher.start(c, triggeredPkg)
+        } else {
+            BankModeAutoWatcher.stop()
+            showReminder(c)
+        }
         refreshTile(c)
         return Result(BankModePlanner.pausedMessage(plan.copy(turnOffAdb = offAdb, turnOffAdbWifi = offWifi), st.canWriteSecure))
     }
 
+    /** 離開指定 App 達緩衝時間後自動恢復；若為手動暫停則絕不介入。 */
+    fun disableAuto(c: Context): Result? {
+        if (!isAutoPaused(c)) return null
+        return disable(c)
+    }
+
     fun disable(c: Context): Result {
+        BankModeAutoWatcher.stop()
         val can = canWriteSecure(c)
         val plan = BankModePlanner.disable(saved(c), can, a11yEnabled(c))
         val cr = c.contentResolver
@@ -101,7 +177,8 @@ object BankMode {
             } catch (_: Exception) { open = a11ySettingsIntent(c); msg = "小工具總開關已開啟。請把小工具箱的協助工具打開，LINE 抓取才能繼續用" }
         }
         if (plan.openA11ySettings) open = a11ySettingsIntent(c)
-        prefs(c).edit().putBoolean("on", false).remove("a11y_was_on").remove("off_adb").remove("off_adb_wifi").remove("off_dev").apply()
+        prefs(c).edit().putBoolean("on", false).putBoolean("auto_paused", false).remove("auto_paused_pkg")
+            .remove("a11y_was_on").remove("off_adb").remove("off_adb_wifi").remove("off_dev").apply()
         cancelReminder(c)
         refreshTile(c)
         return Result(msg, open)
@@ -124,7 +201,11 @@ object BankMode {
         try { TileService.requestListeningState(c, ComponentName(c, BankModeTileService::class.java)) } catch (_: Exception) {}
     }
 
-    fun summary(c: Context): String? = if (isOn(c)) "已暫停・用完銀行、支付等 App 後記得切回開啟" else null
+    fun summary(c: Context): String? = when {
+        isAutoPaused(c) -> "自動暫停中・離開後自動恢復"
+        isOn(c) -> "已暫停・用完指定 App 後記得切回開啟"
+        else -> null
+    }
 
     fun deviceInfoIntent(): Intent = Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 

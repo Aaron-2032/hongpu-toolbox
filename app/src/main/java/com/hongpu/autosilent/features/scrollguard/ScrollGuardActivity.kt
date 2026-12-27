@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -18,6 +19,9 @@ import com.hongpu.autosilent.features.linerpa.LineRpaAccessibilityService
 /** 「防無意識滑動」設定頁（極簡常駐文字＋圓形 i 詳情彈窗，完整支援 Apple／瑞士／粗獷三種風格）。 */
 class ScrollGuardActivity : Activity() {
     private lateinit var masterSw: Switch
+    private lateinit var pausedRow: Ui.Row
+    private lateinit var pausedPill: TextView
+    private var pausedDivider: View? = null
     private lateinit var a11yPill: TextView
     private lateinit var a11yRow: Ui.Row
     private lateinit var overlayPill: TextView
@@ -58,7 +62,18 @@ class ScrollGuardActivity : Activity() {
             ScrollGuardRuntime.onConfigChanged(c)
             refresh()
         }
+        pausedPill = Ui.pill(c)
+        pausedRow = Ui.row(c, R.drawable.ic_bank, Ui.red(c), "小工具總開關已暫停", "防滑動同步暫停中", pausedPill) {
+            val r = BankMode.disable(c)
+            Ui.toast(c, r.message)
+            r.openSettings?.let { try { startActivity(it) } catch (_: Exception) {} }
+            refresh()
+        }
+        Ui.setPill(pausedPill, "恢復", Ui.red(c))
+        g0.add(pausedRow.view)
         g0.add(Ui.row(c, R.drawable.ic_touch, Ui.orange(c), "啟用防無意識滑動", null, masterSw).view)
+        // 記住緊接在 pausedRow 後面的分隔線，未暫停時一併隱藏
+        pausedDivider = if (g0.card.childCount >= 2) g0.card.getChildAt(1) else null
 
         a11yPill = Ui.pill(c)
         a11yRow = Ui.row(c, R.drawable.ic_apps, Ui.blue(c), "無障礙服務", null, a11yPill, chevron = true) {
@@ -228,6 +243,13 @@ class ScrollGuardActivity : Activity() {
     private fun refresh() {
         val c = this
         val cfg = ScrollGuardPrefs.load(c)
+        val masterPaused = BankMode.isOn(c)
+        val vis = if (masterPaused) View.VISIBLE else View.GONE
+        pausedRow.view.visibility = vis
+        pausedDivider?.visibility = vis
+        if (masterPaused) {
+            Ui.setSubtitle(pausedRow, if (BankMode.isAutoPaused(c)) "自動暫停中・點此立即恢復" else "防滑動同步暫停中・點此恢復")
+        }
         Ui.setChecked(masterSw, cfg.enabled)
         for (app in GuardApp.values()) {
             appSwitches[app]?.let { Ui.setChecked(it, cfg.isWatching(app)) }

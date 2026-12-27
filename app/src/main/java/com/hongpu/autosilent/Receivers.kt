@@ -33,6 +33,8 @@ class BootReceiver : BroadcastReceiver() {
             try { AutoSilent.syncBt(context) } catch (_: Exception) {}
             // 點左耳三下：開機／更新後恢復監聽（失敗會記錄原因，下次開 App 再啟動）
             try { com.hongpu.autosilent.features.spotify.MediaKey.ensureRunning(context) } catch (_: Exception) {}
+            // 小工具總開關：若處於自動暫停狀態，補掛離開偵測監看器
+            try { com.hongpu.autosilent.features.bankmode.BankModeAutoWatcher.ensureWatching(context) } catch (_: Exception) {}
         }
         // 開機或更新後重畫桌面跑馬燈（只讀本機設定）
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
