@@ -34,6 +34,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.hongpu.autosilent.core.Ui
+import java.util.Locale
 
 /**
  * 跑馬燈＋三種互動阻擋全螢幕懸浮層（App 外部畫面，高對比深色半透明遮罩攔截底層觸控）。
@@ -67,100 +68,39 @@ object ScrollGuardOverlay {
             val isA11y = ctx is AccessibilityService
             val uiCtx = if (isA11y) ctx else ctx.applicationContext
             val app = ctx.applicationContext
-            val dm = uiCtx.resources.displayMetrics
-            val landscape = dm.widthPixels > dm.heightPixels
-
-            val container = LinearLayout(uiCtx).apply {
-                orientation = LinearLayout.VERTICAL
-                setBackgroundColor(Color.argb(232, 16, 16, 20))
-                isClickable = true
-                isFocusable = true
-            }
-
-            // 頂部持續捲動跑馬燈橫幅（橫向全螢幕遊戲自動縮減上下留白）
-            val strip = MarqueeStripView(uiCtx, marqueeText).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    Ui.dp(uiCtx, if (landscape) 44 else 56),
-                ).apply {
-                    topMargin = Ui.dp(uiCtx, if (landscape) 8 else 36)
-                }
-            }
-            marqueeView = strip
-            container.addView(strip)
-
-            if (preview) {
-                container.addView(label(app, "預覽測試模式（不會記錄統計，也不會真的切回桌面）", 12.5f, Color.rgb(255, 232, 102), bold = true).apply {
-                    gravity = Gravity.CENTER; setPadding(Ui.dp(app, 16), Ui.dp(app, 8), Ui.dp(app, 16), 0)
-                })
-            } else if (!cooldownNotice.isNullOrBlank()) {
-                val badgeBg = GradientDrawable().apply {
-                    setColor(Color.argb(220, 180, 52, 40))
-                    cornerRadius = Ui.dpf(app, 14f)
-                }
-                val noticeView = label(app, cooldownNotice, 13f, Color.WHITE, bold = true).apply {
-                    gravity = Gravity.CENTER
-                    background = badgeBg
-                    setPadding(Ui.dp(app, 14), Ui.dp(app, 6), Ui.dp(app, 14), Ui.dp(app, 6))
-                }
-                container.addView(noticeView, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    topMargin = Ui.dp(app, if (landscape) 6 else 12)
-                })
-            }
-
-            // 中間互動解鎖區（放進 ScrollView，避免鍵盤彈出時小螢幕被裁切）
-            val centerScroll = ScrollView(app).apply { isFillViewport = true }
-            val centerWrap = LinearLayout(uiCtx).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(
-                    Ui.dp(uiCtx, if (landscape) 24 else 20),
-                    Ui.dp(uiCtx, if (landscape) 8 else 16),
-                    Ui.dp(uiCtx, if (landscape) 24 else 20),
-                    Ui.dp(uiCtx, if (landscape) 8 else 16),
-                )
-            }
-            var focusTarget: EditText? = null
-            val card = when (type) {
-                ActiveBlockType.HOLD -> buildHoldCard(app, holdSeconds, holdRound) {
+            val built = buildOverlayComponents(
+                uiCtx = uiCtx,
+                app = app,
+                type = type,
+                marqueeText = marqueeText,
+                phraseText = phraseText,
+                holdSeconds = holdSeconds,
+                holdRound = holdRound,
+                preview = preview,
+                cooldownNotice = cooldownNotice,
+                onUnlock = { mins ->
                     dismissInternal()
-                    if (preview) Toast.makeText(app, "預覽解鎖成功", Toast.LENGTH_SHORT).show()
-                    else onUnlock(null)
-                }
-                ActiveBlockType.PHRASE -> buildPhraseCard(app, phraseText, onInputCreated = { focusTarget = it }) { mins ->
+                    if (preview) {
+                        val msg = when {
+                            type == ActiveBlockType.MATH -> "Preview math passed!"
+                            mins != null -> "Preview unlocked (+$mins min)"
+                            else -> "Preview unlocked"
+                        }
+                        Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
+                    } else {
+                        onUnlock(mins)
+                    }
+                },
+                onStopToHome = {
                     dismissInternal()
-                    if (preview) Toast.makeText(app, "預覽解鎖成功（續看 $mins 分鐘）", Toast.LENGTH_SHORT).show()
-                    else onUnlock(mins)
-                }
-                ActiveBlockType.MATH -> buildMathCard(app) {
-                    dismissInternal()
-                    if (preview) Toast.makeText(app, "預覽心算過關！", Toast.LENGTH_SHORT).show()
-                    else onUnlock(null)
-                }
-            }
-            centerWrap.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            centerScroll.addView(centerWrap)
-            container.addView(centerScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-
-            // 底部常駐一鍵出口：「不滑了，回桌面」
-            val stopBtn = label(app, if (preview) "結束預覽" else "不滑了，回桌面", 18f, Color.rgb(17, 17, 17), bold = true).apply {
-                gravity = Gravity.CENTER
-                minHeight = Ui.dp(app, 56)
-                background = rounded(Color.rgb(52, 211, 153), Ui.dpf(app, 16f))
-                setOnClickListener {
-                    dismissInternal()
-                    if (preview) Toast.makeText(app, "已結束預覽", Toast.LENGTH_SHORT).show()
+                    if (preview) Toast.makeText(app, "Preview closed", Toast.LENGTH_SHORT).show()
                     else onStopToHome()
-                }
-            }
-            container.addView(stopBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, if (landscape) 46 else 56)).apply {
-                marginStart = Ui.dp(app, 20); marginEnd = Ui.dp(app, 20)
-                topMargin = Ui.dp(app, if (landscape) 6 else 8); bottomMargin = Ui.dp(app, if (landscape) 12 else 32)
-            })
+                },
+            )
+            val container = built.container
+            val strip = built.strip
+            val focusTarget = built.focusTarget
+            marqueeView = strip
 
             // 關鍵：模式 2（手打清醒句）不可設 FLAG_NOT_FOCUSABLE，並加 SOFT_INPUT_ADJUST_RESIZE
             val flags = if (type == ActiveBlockType.PHRASE) {
@@ -242,16 +182,138 @@ object ScrollGuardOverlay {
         rootView = null
     }
 
+    private data class BuiltOverlay(
+        val container: LinearLayout,
+        val strip: MarqueeStripView,
+        val focusTarget: EditText?,
+    )
+
+    internal fun buildViewForTest(
+        ctx: Context,
+        type: ActiveBlockType,
+        marqueeText: String,
+        phraseText: String = ScrollGuardConfig.DEFAULT_PHRASE,
+        holdSeconds: Int = 10,
+        holdRound: Int = 1,
+        preview: Boolean = false,
+        cooldownNotice: String? = null,
+    ): View = buildOverlayComponents(
+        uiCtx = ctx,
+        app = ctx,
+        type = type,
+        marqueeText = marqueeText,
+        phraseText = phraseText,
+        holdSeconds = holdSeconds,
+        holdRound = holdRound,
+        preview = preview,
+        cooldownNotice = cooldownNotice,
+        onUnlock = {},
+        onStopToHome = {},
+    ).container
+
+    private fun buildOverlayComponents(
+        uiCtx: Context,
+        app: Context,
+        type: ActiveBlockType,
+        marqueeText: String,
+        phraseText: String,
+        holdSeconds: Int,
+        holdRound: Int,
+        preview: Boolean,
+        cooldownNotice: String?,
+        onUnlock: (grantMinutes: Int?) -> Unit,
+        onStopToHome: () -> Unit,
+    ): BuiltOverlay {
+        val dm = uiCtx.resources.displayMetrics
+        val landscape = dm.widthPixels > dm.heightPixels
+
+        val container = LinearLayout(uiCtx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(232, 16, 16, 20))
+            isClickable = true
+            isFocusable = true
+        }
+
+        // 頂部持續捲動跑馬燈橫幅（橫向全螢幕遊戲自動縮減上下留白）
+        val strip = MarqueeStripView(uiCtx, marqueeText).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Ui.dp(uiCtx, if (landscape) 44 else 56),
+            ).apply {
+                topMargin = Ui.dp(uiCtx, if (landscape) 8 else 36)
+            }
+        }
+        container.addView(strip)
+
+        if (preview) {
+            container.addView(label(app, "Preview Mode (stats not recorded, won't go Home)", 12.5f, Color.rgb(255, 232, 102), bold = true).apply {
+                gravity = Gravity.CENTER; setPadding(Ui.dp(app, 16), Ui.dp(app, 8), Ui.dp(app, 16), 0)
+            })
+        } else if (!cooldownNotice.isNullOrBlank()) {
+            val badgeBg = GradientDrawable().apply {
+                setColor(Color.argb(220, 180, 52, 40))
+                cornerRadius = Ui.dpf(app, 14f)
+            }
+            val noticeView = label(app, cooldownNotice, 13f, Color.WHITE, bold = true).apply {
+                gravity = Gravity.CENTER
+                background = badgeBg
+                setPadding(Ui.dp(app, 14), Ui.dp(app, 6), Ui.dp(app, 14), Ui.dp(app, 6))
+            }
+            container.addView(noticeView, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = Ui.dp(app, if (landscape) 6 else 12)
+            })
+        }
+
+        // 中間互動解鎖區（放進 ScrollView，避免鍵盤彈出時小螢幕被裁切）
+        val centerScroll = ScrollView(app).apply { isFillViewport = true }
+        val centerWrap = LinearLayout(uiCtx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(
+                Ui.dp(uiCtx, if (landscape) 24 else 20),
+                Ui.dp(uiCtx, if (landscape) 8 else 16),
+                Ui.dp(uiCtx, if (landscape) 24 else 20),
+                Ui.dp(uiCtx, if (landscape) 8 else 16),
+            )
+        }
+        var focusTarget: EditText? = null
+        val card = when (type) {
+            ActiveBlockType.HOLD -> buildHoldCard(app, holdSeconds, holdRound) { onUnlock(null) }
+            ActiveBlockType.PHRASE -> buildPhraseCard(app, phraseText, onInputCreated = { focusTarget = it }) { mins -> onUnlock(mins) }
+            ActiveBlockType.MATH -> buildMathCard(app) { onUnlock(null) }
+        }
+        centerWrap.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        centerScroll.addView(centerWrap)
+        container.addView(centerScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // 底部常駐一鍵出口
+        val stopBtn = label(app, if (preview) "Close Preview" else "Stop & Go Home", 18f, Color.rgb(17, 17, 17), bold = true).apply {
+            gravity = Gravity.CENTER
+            minHeight = Ui.dp(app, 56)
+            background = rounded(Color.rgb(52, 211, 153), Ui.dpf(app, 16f))
+            setOnClickListener { onStopToHome() }
+        }
+        container.addView(stopBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(app, if (landscape) 46 else 56)).apply {
+            marginStart = Ui.dp(app, 20); marginEnd = Ui.dp(app, 20)
+            topMargin = Ui.dp(app, if (landscape) 6 else 8); bottomMargin = Ui.dp(app, if (landscape) 12 else 32)
+        })
+        return BuiltOverlay(container, strip, focusTarget)
+    }
+
     // ---------- 模式 1：長按不放（遞增秒數） ----------
 
     @SuppressLint("ClickableViewAccessibility")
     private fun buildHoldCard(c: Context, seconds: Int, round: Int, onPass: () -> Unit): LinearLayout {
         val card = cardBox(c)
-        card.addView(badge(c, "模式 1 / 長按不放", Color.rgb(255, 159, 10)))
-        card.addView(label(c, "第 $round 輪・需長按 $seconds 秒", 22f, Color.WHITE, bold = true).apply {
+        card.addView(badge(c, "MODE 1 / HOLD TO UNLOCK", Color.rgb(255, 159, 10)))
+        card.addView(label(c, "Round $round · Hold for ${seconds}s", 22f, Color.WHITE, bold = true).apply {
             setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 4))
         })
-        card.addView(label(c, "手指中途放開會立刻歸零重算", 14f, Color.rgb(180, 180, 190)))
+        card.addView(label(c, "Releasing early resets the timer", 14f, Color.rgb(180, 180, 190)))
 
         val bar = ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000; progress = 0
@@ -259,12 +321,12 @@ object ScrollGuardOverlay {
         card.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 18)).apply {
             topMargin = Ui.dp(c, 18); bottomMargin = Ui.dp(c, 8)
         })
-        val remainTv = label(c, "按住下方按鈕 $seconds.0 秒解鎖", 16f, Color.rgb(255, 232, 102), bold = true).apply {
+        val remainTv = label(c, "Hold the button below for $seconds.0s", 16f, Color.rgb(255, 232, 102), bold = true).apply {
             gravity = Gravity.CENTER
         }
         card.addView(remainTv)
 
-        val btn = label(c, "按住不放（${seconds} 秒）", 19f, Color.rgb(17, 17, 17), bold = true).apply {
+        val btn = label(c, "Hold Here (${seconds}s)", 19f, Color.rgb(17, 17, 17), bold = true).apply {
             gravity = Gravity.CENTER
             minHeight = Ui.dp(c, 64)
             background = rounded(Color.rgb(255, 232, 102), Ui.dpf(c, 16f))
@@ -279,13 +341,13 @@ object ScrollGuardOverlay {
                 if (elapsed >= totalMs) {
                     pressing = false
                     bar.progress = 1000
-                    remainTv.text = "已解鎖"
+                    remainTv.text = "Unlocked"
                     onPass()
                     return
                 }
                 bar.progress = ((elapsed * 1000L) / totalMs).toInt().coerceIn(0, 1000)
                 val leftSec = (totalMs - elapsed) / 1000.0
-                remainTv.text = String.format("繼續按住… 還差 %.1f 秒", leftSec)
+                remainTv.text = String.format(Locale.US, "Keep holding… %.1fs left", leftSec)
                 main.postDelayed(this, 50)
             }
         }
@@ -305,7 +367,7 @@ object ScrollGuardOverlay {
                         pressing = false
                         main.removeCallbacks(tick)
                         bar.progress = 0
-                        remainTv.text = "放開了！已歸零，請重新按住 $seconds 秒"
+                        remainTv.text = "Released! Timer reset — hold for ${seconds}s"
                         v.background = rounded(Color.rgb(255, 232, 102), Ui.dpf(c, 16f))
                     }
                     true
@@ -328,8 +390,8 @@ object ScrollGuardOverlay {
         onPass: (grantMinutes: Int) -> Unit,
     ): LinearLayout {
         val card = cardBox(c)
-        card.addView(badge(c, "模式 2 / 手打清醒句", Color.rgb(112, 184, 255)))
-        card.addView(label(c, "請親手逐字輸入以下文字：", 15f, Color.rgb(200, 200, 210)).apply {
+        card.addView(badge(c, "MODE 2 / WAKE-UP PHRASE", Color.rgb(112, 184, 255)))
+        card.addView(label(c, "Type the phrase below character by character:", 15f, Color.rgb(200, 200, 210)).apply {
             setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 6))
         })
         card.addView(label(c, targetPhrase, 20f, Color.rgb(255, 232, 102), bold = true).apply {
@@ -337,16 +399,16 @@ object ScrollGuardOverlay {
             setPadding(Ui.dp(c, 12), Ui.dp(c, 10), Ui.dp(c, 12), Ui.dp(c, 10))
         })
 
-        val warnTv = label(c, "禁止複製貼上，必須親手輸入", 13f, Color.rgb(175, 175, 185)).apply {
+        val warnTv = label(c, "Paste is disabled — type manually", 13f, Color.rgb(175, 175, 185)).apply {
             setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 6))
         }
         card.addView(warnTv)
 
         val input = NoPasteEditText(c) {
-            warnTv.text = "禁止貼上！請親手逐字輸入"
+            warnTv.text = "Paste disabled! Please type manually"
             warnTv.setTextColor(Color.rgb(255, 95, 86))
         }.apply {
-            hint = "在這裡逐字輸入…"
+            hint = "Type the phrase here…"
             setTextColor(Color.WHITE)
             setHintTextColor(Color.rgb(140, 140, 150))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
@@ -362,8 +424,8 @@ object ScrollGuardOverlay {
         val choiceRow = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         }
-        val opt3 = label(c, "續看 3 分鐘", 14.5f, Color.rgb(17, 17, 17), bold = true).apply { gravity = Gravity.CENTER; minHeight = Ui.dp(c, 42) }
-        val opt5 = label(c, "續看 5 分鐘", 14.5f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; minHeight = Ui.dp(c, 42) }
+        val opt3 = label(c, "+3 min", 14.5f, Color.rgb(17, 17, 17), bold = true).apply { gravity = Gravity.CENTER; minHeight = Ui.dp(c, 42) }
+        val opt5 = label(c, "+5 min", 14.5f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; minHeight = Ui.dp(c, 42) }
         fun styleOpts() {
             opt3.background = rounded(if (chosenMins == 3) Color.rgb(112, 184, 255) else Color.rgb(50, 50, 58), Ui.dpf(c, 10f))
             opt3.setTextColor(if (chosenMins == 3) Color.rgb(17, 17, 17) else Color.WHITE)
@@ -379,7 +441,7 @@ object ScrollGuardOverlay {
             topMargin = Ui.dp(c, 12)
         })
 
-        val unlockBtn = label(c, "確認解鎖", 17f, Color.rgb(17, 17, 17), bold = true).apply {
+        val unlockBtn = label(c, "Confirm & Unlock", 17f, Color.rgb(17, 17, 17), bold = true).apply {
             gravity = Gravity.CENTER; minHeight = Ui.dp(c, 50)
             background = rounded(Color.rgb(90, 90, 100), Ui.dpf(c, 12f))
             isEnabled = false
@@ -397,7 +459,7 @@ object ScrollGuardOverlay {
                     input.setText(lastGood)
                     input.setSelection(lastGood.length)
                     reverting = false
-                    warnTv.text = "偵測到貼上！請親手逐字輸入"
+                    warnTv.text = "Paste detected! Please type manually"
                     warnTv.setTextColor(Color.rgb(255, 95, 86))
                     return
                 }
@@ -406,7 +468,7 @@ object ScrollGuardOverlay {
                 unlockBtn.isEnabled = matched
                 unlockBtn.background = rounded(if (matched) Color.rgb(255, 232, 102) else Color.rgb(90, 90, 100), Ui.dpf(c, 12f))
                 if (matched) {
-                    warnTv.text = "文字相符，點下方解鎖"
+                    warnTv.text = "Matched! Tap below to unlock"
                     warnTv.setTextColor(Color.rgb(52, 211, 153))
                 }
             }
@@ -429,8 +491,8 @@ object ScrollGuardOverlay {
         var typed = ""
 
         val headerRow = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        headerRow.addView(badge(c, "模式 3 / 心算挑戰", Color.rgb(223, 200, 255)))
-        val progressTv = label(c, "進度 0 / ${MathChallengeLogic.REQUIRED_STREAK}", 15f, Color.rgb(255, 232, 102), bold = true).apply {
+        headerRow.addView(badge(c, "MODE 3 / MENTAL MATH", Color.rgb(223, 200, 255)))
+        val progressTv = label(c, "Solved 0 / ${MathChallengeLogic.REQUIRED_STREAK}", 15f, Color.rgb(255, 232, 102), bold = true).apply {
             gravity = Gravity.END
         }
         headerRow.addView(progressTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -448,13 +510,13 @@ object ScrollGuardOverlay {
         }
         card.addView(ansTv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 48)))
 
-        val msgTv = label(c, "連續答對 3 題即解鎖，答錯會歸零", 13f, Color.rgb(180, 180, 190)).apply {
+        val msgTv = label(c, "Solve 3 in a row to unlock · Mistakes reset", 13f, Color.rgb(180, 180, 190)).apply {
             gravity = Gravity.CENTER; setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 10))
         }
         card.addView(msgTv)
 
         fun refresh() {
-            progressTv.text = "進度 $streak / ${MathChallengeLogic.REQUIRED_STREAK}"
+            progressTv.text = "Solved $streak / ${MathChallengeLogic.REQUIRED_STREAK}"
             eqTv.text = problem.display()
             ansTv.text = typed.ifEmpty { " " }
         }
@@ -466,11 +528,11 @@ object ScrollGuardOverlay {
                 if (streak >= MathChallengeLogic.REQUIRED_STREAK) {
                     onPass(); return
                 }
-                msgTv.text = "答對！再接再厲（$streak / ${MathChallengeLogic.REQUIRED_STREAK}）"
+                msgTv.text = "Correct! Keep going ($streak / ${MathChallengeLogic.REQUIRED_STREAK})"
                 msgTv.setTextColor(Color.rgb(52, 211, 153))
             } else {
                 streak = 0
-                msgTv.text = "答錯了（正確是 ${problem.answer}），進度歸零換新題"
+                msgTv.text = "Wrong (answer: ${problem.answer}) · Streak reset"
                 msgTv.setTextColor(Color.rgb(255, 95, 86))
             }
             typed = ""
@@ -482,12 +544,12 @@ object ScrollGuardOverlay {
             listOf("1", "2", "3"),
             listOf("4", "5", "6"),
             listOf("7", "8", "9"),
-            listOf("⌫", "0", "確認"),
+            listOf("⌫", "0", "OK"),
         )
         for (r in rows) {
             val line = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
             for (k in r) {
-                val isOk = k == "確認"
+                val isOk = k == "OK"
                 val isDel = k == "⌫"
                 val keyBtn = label(c, k, if (isOk) 17f else 21f, if (isOk) Color.rgb(17, 17, 17) else Color.WHITE, bold = true).apply {
                     gravity = Gravity.CENTER
@@ -502,7 +564,7 @@ object ScrollGuardOverlay {
                     setOnClickListener {
                         when (k) {
                             "⌫" -> { if (typed.isNotEmpty()) typed = typed.dropLast(1); refresh() }
-                            "確認" -> submit()
+                            "OK" -> submit()
                             else -> { if (typed.length < 4) { typed += k; refresh() } }
                         }
                     }

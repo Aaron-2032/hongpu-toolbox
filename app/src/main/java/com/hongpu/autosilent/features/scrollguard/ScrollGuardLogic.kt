@@ -6,6 +6,8 @@ import java.util.Random
 enum class GuardApp(
     val packages: List<String>,
     val label: String,
+    /** 跳出阻擋覆蓋層專用的英文名稱（設定頁仍用 label）。 */
+    val englishLabel: String,
     val watchPrefKey: String,
     val limitPrefKey: String,
     val defaultLimitMinutes: Int,
@@ -15,6 +17,7 @@ enum class GuardApp(
     INSTAGRAM(
         packages = listOf("com.instagram.android"),
         label = "Instagram",
+        englishLabel = "Instagram",
         watchPrefKey = "watch_ig",
         limitPrefKey = "limit_ig",
         defaultLimitMinutes = 3,
@@ -23,6 +26,7 @@ enum class GuardApp(
     THREADS(
         packages = listOf("com.instagram.barcelona"),
         label = "Threads",
+        englishLabel = "Threads",
         watchPrefKey = "watch_threads",
         limitPrefKey = "limit_threads",
         defaultLimitMinutes = 3,
@@ -31,6 +35,7 @@ enum class GuardApp(
     YOUTUBE(
         packages = listOf("com.google.android.youtube"),
         label = "YouTube",
+        englishLabel = "YouTube",
         watchPrefKey = "watch_yt",
         limitPrefKey = "limit_yt",
         defaultLimitMinutes = 3,
@@ -43,6 +48,7 @@ enum class GuardApp(
             "jp.co.ponos.battlecatsen", // 英文版
         ),
         label = "貓咪大戰爭",
+        englishLabel = "The Battle Cats",
         watchPrefKey = "watch_battlecats",
         limitPrefKey = "limit_battlecats",
         defaultLimitMinutes = 0, // 預設開啟就跳出
@@ -95,7 +101,8 @@ data class ScrollGuardConfig(
         const val IMMEDIATE = 0
         const val DEFAULT_GRANT_MINUTES = 3
         const val DEFAULT_REOPEN_COOLDOWN_MINUTES = 10
-        const val DEFAULT_MARQUEE = "你已經無意識滑超過 3 分鐘了 ・ 先停一下，想想原本要幹嘛"
+        const val LEGACY_DEFAULT_MARQUEE_ZH = "你已經無意識滑超過 3 分鐘了 ・ 先停一下，想想原本要幹嘛"
+        const val DEFAULT_MARQUEE = "You've been scrolling for over 3 min · Pause and refocus"
         const val DEFAULT_PHRASE = "我確定要再滑三分鐘"
         val LIMIT_OPTIONS = listOf(0, 1, 2, 3, 5, 10)
         val COOLDOWN_OPTIONS = listOf(0, 5, 10, 15, 30)
@@ -109,7 +116,7 @@ data class ScrollGuardConfig(
             val totalSec = ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
             val m = totalSec / 60L
             val sec = totalSec % 60L
-            return if (m > 0L) "剛按回桌面，冷卻中（剩 ${m} 分 ${sec} 秒）" else "剛按回桌面，冷卻中（剩 ${sec} 秒）"
+            return if (m > 0L) "Cooldown active · ${m}m ${sec}s left" else "Cooldown active · ${sec}s left"
         }
     }
 }
@@ -120,9 +127,9 @@ object MarqueeTextLogic {
         val custom = config.customMarqueeText.trim()
         if (custom.isNotEmpty()) return custom
         if (app == null) return ScrollGuardConfig.DEFAULT_MARQUEE
-        if (immediate) return "先停一下！確定現在要打開${app.label}嗎？ ・ 想想原本要幹嘛"
+        if (immediate) return "Hold on! Are you sure you want to open ${app.englishLabel} right now?"
         val mins = config.limitMinutesFor(app).coerceAtLeast(1)
-        return "你已經在${app.label}無意識滑超過 $mins 分鐘了 ・ 先停一下，想想原本要幹嘛"
+        return "You've been on ${app.englishLabel} for $mins min · Pause and refocus"
     }
 }
 

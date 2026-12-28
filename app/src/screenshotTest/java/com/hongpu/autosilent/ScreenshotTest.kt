@@ -284,6 +284,56 @@ class ScreenshotTest {
         }
     }
 
+    private fun shootView(name: String, view: View) {
+        val w = 1080
+        val h = 2340
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, w, h)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp)
+        view.draw(cv)
+        File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun scrollGuardOverlayV230() {
+        val app = RuntimeEnvironment.getApplication()
+        val cfg = com.hongpu.autosilent.features.scrollguard.ScrollGuardConfig(enabled = true)
+
+        val phraseView = com.hongpu.autosilent.features.scrollguard.ScrollGuardOverlay.buildViewForTest(
+            ctx = app,
+            type = com.hongpu.autosilent.features.scrollguard.ActiveBlockType.PHRASE,
+            marqueeText = com.hongpu.autosilent.features.scrollguard.MarqueeTextLogic.resolve(
+                cfg, com.hongpu.autosilent.features.scrollguard.GuardApp.INSTAGRAM, immediate = false,
+            ),
+            phraseText = com.hongpu.autosilent.features.scrollguard.ScrollGuardConfig.DEFAULT_PHRASE,
+            cooldownNotice = com.hongpu.autosilent.features.scrollguard.ScrollGuardConfig.formatCooldownRemaining(582_000L),
+        )
+        shootView("v230_overlay_phrase", phraseView)
+
+        val holdView = com.hongpu.autosilent.features.scrollguard.ScrollGuardOverlay.buildViewForTest(
+            ctx = app,
+            type = com.hongpu.autosilent.features.scrollguard.ActiveBlockType.HOLD,
+            marqueeText = com.hongpu.autosilent.features.scrollguard.MarqueeTextLogic.resolve(
+                cfg, com.hongpu.autosilent.features.scrollguard.GuardApp.BATTLE_CATS, immediate = true,
+            ),
+            holdSeconds = 10,
+            holdRound = 1,
+        )
+        shootView("v230_overlay_hold", holdView)
+
+        val mathView = com.hongpu.autosilent.features.scrollguard.ScrollGuardOverlay.buildViewForTest(
+            ctx = app,
+            type = com.hongpu.autosilent.features.scrollguard.ActiveBlockType.MATH,
+            marqueeText = com.hongpu.autosilent.features.scrollguard.MarqueeTextLogic.resolve(
+                cfg, com.hongpu.autosilent.features.scrollguard.GuardApp.YOUTUBE, immediate = false,
+            ),
+        )
+        shootView("v230_overlay_math", mathView)
+    }
+
     @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun scrollGuardV229() {
         val app = RuntimeEnvironment.getApplication()
         com.hongpu.autosilent.features.scrollguard.ScrollGuardPrefs.setEnabled(app, true)

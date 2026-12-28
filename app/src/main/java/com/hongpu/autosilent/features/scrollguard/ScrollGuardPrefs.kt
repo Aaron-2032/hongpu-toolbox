@@ -32,7 +32,7 @@ object ScrollGuardPrefs {
         }
         val rawMarquee = p.getString("marquee", "")?.trim().orEmpty()
         // 舊版若存著預設字串，視為未自訂，讓智慧跑馬燈可依 App 與模式自動適配
-        val customMarquee = if (rawMarquee == ScrollGuardConfig.DEFAULT_MARQUEE) "" else rawMarquee
+        val customMarquee = if (rawMarquee == ScrollGuardConfig.DEFAULT_MARQUEE || rawMarquee == ScrollGuardConfig.LEGACY_DEFAULT_MARQUEE_ZH) "" else rawMarquee
         return ScrollGuardConfig(
             enabled = p.getBoolean("enabled", false),
             watchedApps = watched,
@@ -53,7 +53,7 @@ object ScrollGuardPrefs {
     fun setMode(c: Context, mode: BlockMode) = sp(c).edit().putString("mode", mode.key).apply()
     fun setCustomMarqueeText(c: Context, text: String) {
         val t = text.trim()
-        sp(c).edit().putString("marquee", if (t == ScrollGuardConfig.DEFAULT_MARQUEE) "" else t).apply()
+        sp(c).edit().putString("marquee", if (t == ScrollGuardConfig.DEFAULT_MARQUEE || t == ScrollGuardConfig.LEGACY_DEFAULT_MARQUEE_ZH) "" else t).apply()
     }
     fun setPhraseText(c: Context, text: String) =
         sp(c).edit().putString("phrase", text.trim().ifEmpty { ScrollGuardConfig.DEFAULT_PHRASE }).apply()

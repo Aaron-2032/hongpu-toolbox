@@ -230,17 +230,39 @@ class ScrollGuardTest {
     }
 
     @Test fun marqueeTextAdaptsToImmediateAndTimedModesAndRespectsCustomText() {
+        val cjk = Regex("[\\u4e00-\\u9fff]")
+
         val imm = MarqueeTextLogic.resolve(defaultCfg, GuardApp.BATTLE_CATS, immediate = true)
-        assertTrue(imm.contains("貓咪大戰爭"))
-        assertTrue(imm.contains("打開"))
+        assertTrue(imm.contains("The Battle Cats"))
+        assertFalse(imm.contains("貓咪大戰爭"))
+        assertFalse("immediate marquee should be English-only: $imm", cjk.containsMatchIn(imm))
 
         val timed = MarqueeTextLogic.resolve(defaultCfg, GuardApp.INSTAGRAM, immediate = false)
         assertTrue(timed.contains("Instagram"))
-        assertTrue(timed.contains("3 分鐘"))
+        assertTrue(timed.contains("3 min"))
+        assertFalse("timed marquee should be English-only: $timed", cjk.containsMatchIn(timed))
+
+        val fallback = MarqueeTextLogic.resolve(defaultCfg, null, immediate = false)
+        assertEquals(ScrollGuardConfig.DEFAULT_MARQUEE, fallback)
+        assertFalse("default marquee should be English-only: $fallback", cjk.containsMatchIn(fallback))
 
         val customCfg = defaultCfg.copy(customMarqueeText = "先去寫論文！")
         assertEquals("先去寫論文！", MarqueeTextLogic.resolve(customCfg, GuardApp.BATTLE_CATS, immediate = true))
         assertEquals("先去寫論文！", MarqueeTextLogic.resolve(customCfg, GuardApp.INSTAGRAM, immediate = false))
+    }
+
+    @Test fun englishOverlayDefaultsKeepChineseWakeUpPhraseAndSettingsLabels() {
+        val cjk = Regex("[\\u4e00-\\u9fff]")
+        // 唯獨手打清醒句預設維持繁體中文
+        assertEquals("我確定要再滑三分鐘", ScrollGuardConfig.DEFAULT_PHRASE)
+        // 設定頁仍用中文標籤，覆蓋層使用英文名稱
+        assertEquals("貓咪大戰爭", GuardApp.BATTLE_CATS.label)
+        assertEquals("The Battle Cats", GuardApp.BATTLE_CATS.englishLabel)
+        for (app in GuardApp.values()) {
+            assertFalse("${app.name} englishLabel must not contain CJK", cjk.containsMatchIn(app.englishLabel))
+        }
+        assertEquals("Cooldown active · 45s left", ScrollGuardConfig.formatCooldownRemaining(45_000L))
+        assertEquals("Cooldown active · 9m 42s left", ScrollGuardConfig.formatCooldownRemaining(582_000L))
     }
 
     @Test fun rotationCyclesAllThreeModesAndSingleModesStayFixed() {
@@ -391,7 +413,7 @@ class ScrollGuardTest {
         assertTrue(res.shouldTriggerBlock)
         assertEquals(GuardApp.INSTAGRAM, res.triggeredApp)
         assertEquals(450_000L, res.triggeredCooldownRemainingMs)
-        assertEquals("剛按回桌面，冷卻中（剩 7 分 30 秒）", ScrollGuardConfig.formatCooldownRemaining(res.triggeredCooldownRemainingMs))
+        assertEquals("Cooldown active · 7m 30s left", ScrollGuardConfig.formatCooldownRemaining(res.triggeredCooldownRemainingMs))
     }
 
     @Test fun reopenCooldownExpiresAndRestoresNormalTimerRule() {
