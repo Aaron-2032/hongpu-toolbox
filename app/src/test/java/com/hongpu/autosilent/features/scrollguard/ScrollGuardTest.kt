@@ -504,4 +504,68 @@ class ScrollGuardTest {
         assertEquals(GuardApp.THREADS, res.triggeredApp)
         assertEquals(60_000L, res.triggeredCooldownRemainingMs)
     }
+
+    @Test fun facebookMatchesKatanaAndLiteExcludesMessengerAndDefaults3Min() {
+        assertEquals(GuardApp.FACEBOOK, GuardApp.fromPackage("com.facebook.katana"))
+        assertEquals(GuardApp.FACEBOOK, GuardApp.fromPackage("com.facebook.lite"))
+        assertEquals(null, GuardApp.fromPackage("com.facebook.orca")) // Messenger 不攔截
+        assertEquals("Facebook", GuardApp.FACEBOOK.label)
+        assertEquals("Facebook", GuardApp.FACEBOOK.englishLabel)
+        assertTrue(defaultCfg.isWatching(GuardApp.FACEBOOK))
+        assertEquals(3, defaultCfg.limitMinutesFor(GuardApp.FACEBOOK))
+
+        // 發文／編輯／鍵盤輸入時暫停計時，Reels 視為影片，Messenger 視為 OUTSIDE
+        assertEquals(
+            ScreenActivity.PAUSED_CREATING_OR_MESSAGING,
+            ContextClassifier.classify(ScreenContext("com.facebook.katana", imeVisible = true), allApps),
+        )
+        assertEquals(
+            ScreenActivity.PAUSED_CREATING_OR_MESSAGING,
+            ContextClassifier.classify(ScreenContext("com.facebook.katana", editableFocused = true), allApps),
+        )
+        assertEquals(
+            ScreenActivity.PAUSED_CREATING_OR_MESSAGING,
+            ContextClassifier.classify(ScreenContext("com.facebook.katana", className = "com.facebook.composer.activity.ComposerActivity"), allApps),
+        )
+        assertEquals(
+            ScreenActivity.ACTIVE_VIDEO,
+            ContextClassifier.classify(ScreenContext("com.facebook.katana", viewIds = listOf("com.facebook.katana:id/fb_reels_player")), allApps),
+        )
+        assertEquals(
+            ScreenActivity.OUTSIDE,
+            ContextClassifier.classify(ScreenContext("com.facebook.orca"), allApps),
+        )
+    }
+
+    @Test fun facebookHasIndependentTimerCooldownAndEnglishMarquee() {
+        val cjk = Regex("[\\u4e00-\\u9fff]")
+        val timedMarquee = MarqueeTextLogic.resolve(defaultCfg, GuardApp.FACEBOOK, immediate = false)
+        assertTrue(timedMarquee.contains("Facebook"))
+        assertTrue(timedMarquee.contains("3 min"))
+        assertFalse(cjk.containsMatchIn(timedMarquee))
+
+        val immMarquee = MarqueeTextLogic.resolve(defaultCfg, GuardApp.FACEBOOK, immediate = true)
+        assertTrue(immMarquee.contains("Facebook"))
+        assertFalse(cjk.containsMatchIn(immMarquee))
+
+        // 預設 3 分鐘影片／滑動觸發阻擋
+        val e = ScrollGuardEngine(initialDayKey = "2026-12-29")
+        val fb = Classification(GuardApp.FACEBOOK, ScreenActivity.ACTIVE_VIDEO)
+        val ig = Classification(GuardApp.INSTAGRAM, ScreenActivity.ACTIVE_VIDEO)
+        var t = 10_000L
+        e.tick(t, "2026-12-29", fb, defaultCfg)
+        var triggered = false
+        repeat(180) {
+            t += 1_000L
+            if (e.tick(t, "2026-12-29", fb, defaultCfg).shouldTriggerBlock) triggered = true
+        }
+        assertTrue(triggered)
+
+        // 按回桌面後 Facebook 獨立進入冷卻，不影響 Instagram
+        e.onStoppedToHome(GuardApp.FACEBOOK, t, defaultCfg)
+        assertTrue(e.isInCooldown(GuardApp.FACEBOOK, t + 30_000L))
+        assertFalse(e.isInCooldown(GuardApp.INSTAGRAM, t + 30_000L))
+        assertFalse(e.tick(t + 30_000L, "2026-12-29", ig, defaultCfg).shouldTriggerBlock)
+        assertTrue(e.tick(t + 35_000L, "2026-12-29", fb, defaultCfg).shouldTriggerBlock)
+    }
 }

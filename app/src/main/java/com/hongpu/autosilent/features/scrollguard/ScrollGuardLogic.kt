@@ -41,6 +41,18 @@ enum class GuardApp(
         defaultLimitMinutes = 3,
         countForegroundDirectly = false,
     ),
+    FACEBOOK(
+        packages = listOf(
+            "com.facebook.katana",
+            "com.facebook.lite",
+        ),
+        label = "Facebook",
+        englishLabel = "Facebook",
+        watchPrefKey = "watch_fb",
+        limitPrefKey = "limit_fb",
+        defaultLimitMinutes = 3,
+        countForegroundDirectly = false,
+    ),
     BATTLE_CATS(
         packages = listOf(
             "jp.co.ponos.battlecatstw", // 台版（主要）
@@ -169,6 +181,11 @@ object ContextClassifier {
         "upload", "studio", "comment_composer", "live_chat_text", "create_post",
         "shorts_creation", "video_edit", "edit_metadata"
     )
+    private val FB_PAUSE_TOKENS = listOf(
+        "composer", "comment_composer", "feedback_composer", "status_composer",
+        "create_post", "publish", "edit_profile", "story_camera", "camera",
+        "messaging", "inbox", "direct"
+    )
 
     private val IG_VIDEO_TOKENS = listOf(
         "clips_viewer", "clips_", "reel_viewer", "video_player", "feed_video"
@@ -179,6 +196,10 @@ object ContextClassifier {
     private val YT_VIDEO_TOKENS = listOf(
         "watch_while", "player_view", "reel_watch", "shorts", "playback",
         "video_player", "next_gen_watch", "youtube_player", "player_fragment"
+    )
+    private val FB_VIDEO_TOKENS = listOf(
+        "video_player", "reels", "fb_reels", "watch_feed", "video_home",
+        "full_screen_video", "inline_video"
     )
 
     fun classifyWithApp(ctx: ScreenContext, enabledApps: Set<GuardApp>): Classification {
@@ -201,6 +222,7 @@ object ContextClassifier {
             GuardApp.INSTAGRAM -> IG_PAUSE_TOKENS
             GuardApp.THREADS -> THREADS_PAUSE_TOKENS
             GuardApp.YOUTUBE -> YT_PAUSE_TOKENS
+            GuardApp.FACEBOOK -> FB_PAUSE_TOKENS
             GuardApp.BATTLE_CATS -> emptyList()
         }
         if (haystacks.any { h -> pauseTokens.any { h.contains(it) } }) {
@@ -210,6 +232,7 @@ object ContextClassifier {
             GuardApp.INSTAGRAM -> IG_VIDEO_TOKENS
             GuardApp.THREADS -> THREADS_VIDEO_TOKENS
             GuardApp.YOUTUBE -> YT_VIDEO_TOKENS
+            GuardApp.FACEBOOK -> FB_VIDEO_TOKENS
             GuardApp.BATTLE_CATS -> emptyList()
         }
         if (haystacks.any { h -> videoTokens.any { h.contains(it) } }) {

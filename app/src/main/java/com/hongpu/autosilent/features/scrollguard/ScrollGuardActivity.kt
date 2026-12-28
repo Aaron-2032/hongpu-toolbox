@@ -2,6 +2,7 @@ package com.hongpu.autosilent.features.scrollguard
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -95,7 +96,7 @@ class ScrollGuardActivity : Activity() {
         val gApps = Ui.group(
             c, col, "監控 App",
             info = "• 「開就擋」：一打開就跳出阻擋，解鎖放行 3 或 5 分鐘。\n" +
-                "• IG／Threads／YouTube 計時模式：只計滑動與看影片，打字、私訊、發文時暫停。\n" +
+                "• IG／Threads／Facebook／YouTube 計時模式：只計滑動與看影片，打字、私訊、發文時暫停。\n" +
                 "• 貓咪大戰爭（台／日／英版）計時模式：依停留前景時間累計。\n" +
                 "• 離開 App 超過 60 秒自動重置計時。",
         )
@@ -104,6 +105,7 @@ class ScrollGuardActivity : Activity() {
             Triple(GuardApp.INSTAGRAM, R.drawable.ic_apps, Ui.pink(c)),
             Triple(GuardApp.THREADS, R.drawable.ic_chat, Ui.indigo(c)),
             Triple(GuardApp.YOUTUBE, R.drawable.ic_music, Ui.red(c)),
+            Triple(GuardApp.FACEBOOK, R.drawable.ic_apps, Color.rgb(24, 119, 242)),
             Triple(GuardApp.BATTLE_CATS, R.drawable.ic_touch, Ui.orange(c)),
         )
         val limitOpts = ScrollGuardConfig.LIMIT_OPTIONS.map { it to ScrollGuardConfig.limitShortLabel(it) }
