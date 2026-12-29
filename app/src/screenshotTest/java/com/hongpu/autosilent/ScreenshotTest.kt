@@ -355,4 +355,19 @@ class ScreenshotTest {
         com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.APPLE)
         shoot("v231_scrollguard_apple", com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java)
     }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun nightGuardV232() {
+        val app = RuntimeEnvironment.getApplication()
+                com.hongpu.autosilent.features.scrollguard.ScrollGuardPrefs.setEnabled(app, true)
+        com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.APPLE)
+        shoot("v232_night_settings", com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java)
+        val phrase = com.hongpu.autosilent.features.scrollguard.ScrollGuardOverlay.buildViewForTest(
+            ctx = app,
+            type = com.hongpu.autosilent.features.scrollguard.ActiveBlockType.PHRASE,
+            marqueeText = com.hongpu.autosilent.features.scrollguard.NightGuardLogic.NIGHT_MARQUEE,
+            phraseText = com.hongpu.autosilent.features.scrollguard.ScrollGuardConfig.DEFAULT_PHRASE,
+            nightMode = true,
+        )
+        shootView("v232_night_overlay", phrase)
+    }
 }

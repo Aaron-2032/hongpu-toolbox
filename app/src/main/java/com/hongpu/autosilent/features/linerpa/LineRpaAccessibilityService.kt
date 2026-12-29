@@ -47,6 +47,9 @@ class LineRpaAccessibilityService : AccessibilityService() {
             return true
         }
 
+        /** LINE 抓取自動化是否正在執行（防滑動半夜模式據此避免干擾）。 */
+        fun isCapturing(): Boolean = instance?.busy?.get() == true
+
         fun refreshFloat() { instance?.let { s -> s.main.post { s.updateFloat(s.lineInFront()) } } }
 
         /** 小工具暫停：收掉懸浮鈕；[selfDisable] 時請系統關閉這個服務（不需要特殊權限）。 */

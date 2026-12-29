@@ -1,6 +1,7 @@
 package com.hongpu.autosilent.features.scrollguard
 
 import android.app.Activity
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -32,6 +33,9 @@ class ScrollGuardActivity : Activity() {
     private lateinit var marqueeEdit: EditText
     private lateinit var phraseEdit: EditText
     private lateinit var textMsg: TextView
+    private lateinit var nightSw: Switch
+    private lateinit var nightStartPill: TextView
+    private lateinit var nightEndPill: TextView
     private lateinit var statBlocked: TextView
     private lateinit var statStopped: TextView
     private lateinit var statUnlocked: TextView
@@ -134,6 +138,37 @@ class ScrollGuardActivity : Activity() {
             }
             gApps.add(block, inset = 0)
         }
+
+        // 2.4 半夜防滑
+        val gNight = Ui.group(
+            c, col, "半夜防滑",
+            info = "• 每天在設定時段內（預設 01:30–07:00，可跨午夜），只要手機亮著且已解鎖，任何 App 或桌面都會立刻跳出阻擋。\n" +
+                "• 通過驗證後可再用 5 分鐘，5 分鐘後若仍在使用會再跳；此模式不提供 +3／+5 分鐘選擇。\n" +
+                "• 底部按鈕會鎖定螢幕（Go to Sleep）；沒通過就停手或關螢幕，時段內再次解鎖會立刻再跳。\n" +
+                "• 鎖定畫面、螢幕關閉、來電與通話、鬧鐘與時鐘、小工具箱本身不會跳出。\n" +
+                "• 需開啟「啟用防無意識滑動」，小工具總開關暫停時也會一併暫停。",
+        )
+        nightSw = Ui.switch(c) { on ->
+            ScrollGuardPrefs.setNightEnabled(c, on)
+            ScrollGuardRuntime.onConfigChanged(c)
+        }
+        gNight.add(Ui.row(c, R.drawable.ic_moon, Ui.indigo(c), "啟用半夜防滑", null, nightSw).view)
+        nightStartPill = Ui.pill(c)
+        nightEndPill = Ui.pill(c)
+        gNight.add(Ui.row(c, null, 0, "開始", null, nightStartPill, chevron = true) {
+            val n = ScrollGuardPrefs.loadNight(c)
+            TimePickerDialog(c, { _, h, m ->
+                ScrollGuardPrefs.setNightStart(c, h * 60 + m)
+                refresh()
+            }, n.startMinute / 60, n.startMinute % 60, true).show()
+        }.view)
+        gNight.add(Ui.row(c, null, 0, "結束", null, nightEndPill, chevron = true) {
+            val n = ScrollGuardPrefs.loadNight(c)
+            TimePickerDialog(c, { _, h, m ->
+                ScrollGuardPrefs.setNightEnd(c, h * 60 + m)
+                refresh()
+            }, n.endMinute / 60, n.endMinute % 60, true).show()
+        }.view)
 
         // 2.5 停手冷卻鎖
         val gCool = Ui.group(
@@ -269,6 +304,10 @@ class ScrollGuardActivity : Activity() {
             Ui.setSubtitle(pausedRow, if (BankMode.isAutoPaused(c)) "自動暫停中・點此立即恢復" else "防滑動同步暫停中・點此恢復")
         }
         Ui.setChecked(masterSw, cfg.enabled)
+        val night = ScrollGuardPrefs.loadNight(c)
+        Ui.setChecked(nightSw, night.enabled)
+        Ui.setPill(nightStartPill, NightGuardLogic.formatMinute(night.startMinute), Ui.blue(c))
+        Ui.setPill(nightEndPill, NightGuardLogic.formatMinute(night.endMinute), Ui.blue(c))
         for (app in GuardApp.values()) {
             appSwitches[app]?.let { Ui.setChecked(it, cfg.isWatching(app)) }
             refreshAppRow(app)

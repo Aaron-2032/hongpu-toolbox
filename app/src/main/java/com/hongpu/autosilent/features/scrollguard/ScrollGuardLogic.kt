@@ -452,6 +452,11 @@ class ScrollGuardEngine(
         }
     }
 
+    /** 半夜阻擋在非監控 App／桌面通過長按時，仍推進長按遞增階數。 */
+    fun advanceHoldStage() {
+        holdStage = (holdStage + 1).coerceAtMost(2)
+    }
+
     fun onDismissedExternally() {
         activeBlockingApp = null
     }

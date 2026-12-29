@@ -47,6 +47,26 @@ object ScrollGuardPrefs {
         )
     }
 
+    fun loadNight(c: Context): NightGuardConfig {
+        val p = sp(c)
+        return NightGuardConfig(
+            enabled = p.getBoolean("night_enabled", true),
+            startMinute = NightGuardLogic.sanitizeMinute(p.getInt("night_start", NightGuardLogic.DEFAULT_START_MINUTE), NightGuardLogic.DEFAULT_START_MINUTE),
+            endMinute = NightGuardLogic.sanitizeMinute(p.getInt("night_end", NightGuardLogic.DEFAULT_END_MINUTE), NightGuardLogic.DEFAULT_END_MINUTE),
+        )
+    }
+
+    fun setNightEnabled(c: Context, on: Boolean) = sp(c).edit().putBoolean("night_enabled", on).apply()
+    fun setNightStart(c: Context, minute: Int) = sp(c).edit().putInt("night_start", minute.coerceIn(0, 1439)).apply()
+    fun setNightEnd(c: Context, minute: Int) = sp(c).edit().putInt("night_end", minute.coerceIn(0, 1439)).apply()
+
+    fun nightNextAllowed(c: Context): Long = sp(c).getLong("night_next_allowed", 0L)
+    fun setNightNextAllowed(c: Context, atMs: Long) {
+        val ed = sp(c).edit()
+        if (atMs > 0L) ed.putLong("night_next_allowed", atMs) else ed.remove("night_next_allowed")
+        ed.apply()
+    }
+
     fun setEnabled(c: Context, on: Boolean) = sp(c).edit().putBoolean("enabled", on).apply()
     fun setWatchApp(c: Context, app: GuardApp, on: Boolean) = sp(c).edit().putBoolean(app.watchPrefKey, on).apply()
     fun setAppLimitMinutes(c: Context, app: GuardApp, min: Int) = sp(c).edit().putInt(app.limitPrefKey, min.coerceIn(0, 60)).apply()

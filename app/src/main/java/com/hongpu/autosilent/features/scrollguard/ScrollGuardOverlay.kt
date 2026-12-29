@@ -60,6 +60,7 @@ object ScrollGuardOverlay {
         holdRound: Int,
         preview: Boolean,
         cooldownNotice: String? = null,
+        nightMode: Boolean = false,
         onUnlock: (grantMinutes: Int?) -> Unit,
         onStopToHome: () -> Unit,
     ) {
@@ -78,6 +79,7 @@ object ScrollGuardOverlay {
                 holdRound = holdRound,
                 preview = preview,
                 cooldownNotice = cooldownNotice,
+                nightMode = nightMode,
                 onUnlock = { mins ->
                     dismissInternal()
                     if (preview) {
@@ -197,6 +199,7 @@ object ScrollGuardOverlay {
         holdRound: Int = 1,
         preview: Boolean = false,
         cooldownNotice: String? = null,
+        nightMode: Boolean = false,
     ): View = buildOverlayComponents(
         uiCtx = ctx,
         app = ctx,
@@ -207,6 +210,7 @@ object ScrollGuardOverlay {
         holdRound = holdRound,
         preview = preview,
         cooldownNotice = cooldownNotice,
+        nightMode = nightMode,
         onUnlock = {},
         onStopToHome = {},
     ).container
@@ -221,6 +225,7 @@ object ScrollGuardOverlay {
         holdRound: Int,
         preview: Boolean,
         cooldownNotice: String?,
+        nightMode: Boolean = false,
         onUnlock: (grantMinutes: Int?) -> Unit,
         onStopToHome: () -> Unit,
     ): BuiltOverlay {
@@ -283,7 +288,7 @@ object ScrollGuardOverlay {
         var focusTarget: EditText? = null
         val card = when (type) {
             ActiveBlockType.HOLD -> buildHoldCard(app, holdSeconds, holdRound) { onUnlock(null) }
-            ActiveBlockType.PHRASE -> buildPhraseCard(app, phraseText, onInputCreated = { focusTarget = it }) { mins -> onUnlock(mins) }
+            ActiveBlockType.PHRASE -> buildPhraseCard(app, phraseText, nightMode, onInputCreated = { focusTarget = it }) { mins -> onUnlock(mins) }
             ActiveBlockType.MATH -> buildMathCard(app) { onUnlock(null) }
         }
         centerWrap.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -291,7 +296,7 @@ object ScrollGuardOverlay {
         container.addView(centerScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // 底部常駐一鍵出口
-        val stopBtn = label(app, if (preview) "Close Preview" else "Stop & Go Home", 18f, Color.rgb(17, 17, 17), bold = true).apply {
+        val stopBtn = label(app, if (preview) "Close Preview" else if (nightMode) "Go to Sleep" else "Stop & Go Home", 18f, Color.rgb(17, 17, 17), bold = true).apply {
             gravity = Gravity.CENTER
             minHeight = Ui.dp(app, 56)
             background = rounded(Color.rgb(52, 211, 153), Ui.dpf(app, 16f))
@@ -386,6 +391,7 @@ object ScrollGuardOverlay {
     private fun buildPhraseCard(
         c: Context,
         targetPhrase: String,
+        nightMode: Boolean = false,
         onInputCreated: (EditText) -> Unit,
         onPass: (grantMinutes: Int) -> Unit,
     ): LinearLayout {
@@ -437,9 +443,12 @@ object ScrollGuardOverlay {
         styleOpts()
         choiceRow.addView(opt3, LinearLayout.LayoutParams(0, Ui.dp(c, 42), 1f).apply { marginEnd = Ui.dp(c, 8) })
         choiceRow.addView(opt5, LinearLayout.LayoutParams(0, Ui.dp(c, 42), 1f))
-        card.addView(choiceRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = Ui.dp(c, 12)
-        })
+        // 半夜防滑固定給 5 分鐘，不顯示 +3 / +5 分鐘選擇
+        if (!nightMode) {
+            card.addView(choiceRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = Ui.dp(c, 12)
+            })
+        }
 
         val unlockBtn = label(c, "Confirm & Unlock", 17f, Color.rgb(17, 17, 17), bold = true).apply {
             gravity = Gravity.CENTER; minHeight = Ui.dp(c, 50)
