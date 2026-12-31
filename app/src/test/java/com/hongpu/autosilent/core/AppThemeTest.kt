@@ -17,6 +17,31 @@ class AppThemeTest {
         assertEquals(AppTheme.SWISS, AppTheme.parse("SWISS"))
         assertEquals(AppTheme.BRUTAL, AppTheme.parse("brutal"))
         assertEquals(AppTheme.BRUTAL, AppTheme.parse("Brutal"))
+        assertEquals(AppTheme.LULL, AppTheme.parse("lull"))
+        assertEquals(AppTheme.LULL, AppTheme.parse("LULL"))
+    }
+
+    @Test
+    fun fourThemeOptionsInOrder() {
+        assertEquals(listOf("Apple", "瑞士", "粗獷", "lull"), AppTheme.values().map { it.label })
+    }
+
+    @Test
+    fun lullShapeGrowsFromCircleToFlower() {
+        assertEquals(0, AppThemeLogic.lullLobes(0))
+        assertEquals(0, AppThemeLogic.lullLobes(1))
+        assertEquals(4, AppThemeLogic.lullLobes(2))
+        assertEquals(6, AppThemeLogic.lullLobes(3))
+        assertEquals(8, AppThemeLogic.lullLobes(4))
+        assertEquals(10, AppThemeLogic.lullLobes(5))
+        assertEquals(10, AppThemeLogic.lullLobes(9))
+    }
+
+    @Test
+    fun lullDotColorsCycle() {
+        assertEquals(AppThemeLogic.LULL_BLUE, AppThemeLogic.lullDotColor(0))
+        assertEquals(AppThemeLogic.LULL_BLUE, AppThemeLogic.lullDotColor(7))
+        assertEquals(AppThemeLogic.LULL_LAVENDER, AppThemeLogic.lullDotColor(-1))
     }
 
     @Test
@@ -29,6 +54,9 @@ class AppThemeTest {
 
         assertTrue(AppThemeLogic.isLightStatusBar(AppTheme.BRUTAL, systemNight = false))
         assertTrue(AppThemeLogic.isLightStatusBar(AppTheme.BRUTAL, systemNight = true))
+
+        assertTrue(AppThemeLogic.isLightStatusBar(AppTheme.LULL, systemNight = false))
+        assertTrue(AppThemeLogic.isLightStatusBar(AppTheme.LULL, systemNight = true))
     }
 
     @Test
@@ -44,10 +72,11 @@ class AppThemeTest {
     }
 
     @Test
-    fun nextCyclesAllThreeThemes() {
+    fun nextCyclesAllFourThemes() {
         assertEquals(AppTheme.SWISS, AppThemeLogic.next(AppTheme.APPLE))
         assertEquals(AppTheme.BRUTAL, AppThemeLogic.next(AppTheme.SWISS))
-        assertEquals(AppTheme.APPLE, AppThemeLogic.next(AppTheme.BRUTAL))
+        assertEquals(AppTheme.LULL, AppThemeLogic.next(AppTheme.BRUTAL))
+        assertEquals(AppTheme.APPLE, AppThemeLogic.next(AppTheme.LULL))
     }
 
     @Test
@@ -66,5 +95,7 @@ class AppThemeTest {
         assertEquals(0xFFFFFDF4.toInt(), AppThemeLogic.BRUTAL_BG)
         assertEquals(0xFF111111.toInt(), AppThemeLogic.BRUTAL_INK)
         assertEquals(0xFFC8FF3D.toInt(), AppThemeLogic.BRUTAL_LIME)
+        assertEquals(0xFFF5F5F5.toInt(), AppThemeLogic.LULL_BG)
+        assertEquals(0xFF1C1C1E.toInt(), AppThemeLogic.LULL_INK)
     }
 }

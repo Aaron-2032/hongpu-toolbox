@@ -74,8 +74,9 @@ class LibraryQrActivity : Activity() {
                 AppTheme.APPLE -> Ui.rounded(Color.WHITE, Ui.dpf(c, 18f))
                 AppTheme.SWISS -> Ui.swissBox(c, Color.WHITE, borderDp = 2f)
                 AppTheme.BRUTAL -> Ui.brutalBox(c, Color.WHITE, borderDp = 2.5f, shadowDp = 5f)
+                AppTheme.LULL -> Ui.rounded(Color.WHITE, Ui.dpf(c, 26f))
             }
-            clipToOutline = theme == AppTheme.APPLE
+            clipToOutline = theme == AppTheme.APPLE || theme == AppTheme.LULL
         }
         qrImage = ImageView(c).apply { contentDescription = "台大圖書館入館 QR Code"; adjustViewBounds = true }
         qrMessage = Ui.text(c, "", 17f, Color.BLACK, bold = true).apply { gravity = Gravity.CENTER; setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), 0) }

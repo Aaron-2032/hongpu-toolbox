@@ -389,4 +389,32 @@ class ScreenshotTest {
         org.junit.Assert.assertFalse(contains(phrase, "Go to Sleep"))
         shootView("v233_night_overlay", phrase)
     }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun lullV234() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences("auto_silent", 0).edit().putBoolean("enabled", true).commit()
+        com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.LULL)
+        shoot("v234_lull_home", MainActivity::class.java)
+        shoot("v234_lull_scrollguard", com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java)
+        shoot("v234_lull_spotify", SpotifyActivity::class.java)
+        shoot("v234_lull_autosilent", AutoSilentActivity::class.java)
+        shoot("v234_lull_marquee", MarqueeActivity::class.java)
+        shoot("v234_lull_nfc", NfcCardActivity::class.java)
+        shoot("v234_lull_namecard", NameCardActivity::class.java)
+        shoot("v234_lull_linerpa", com.hongpu.autosilent.features.linerpa.LineRpaActivity::class.java)
+        shoot("v234_lull_bankmode", com.hongpu.autosilent.features.bankmode.BankModeActivity::class.java)
+        shoot("v234_lull_library", com.hongpu.autosilent.features.library.LibraryQrActivity::class.java)
+        // 其他三種風格的首頁：確認四選一切換器沒有截斷
+        for ((n, t) in listOf("apple" to com.hongpu.autosilent.core.AppTheme.APPLE, "swiss" to com.hongpu.autosilent.core.AppTheme.SWISS, "brutal" to com.hongpu.autosilent.core.AppTheme.BRUTAL)) {
+            com.hongpu.autosilent.core.ThemePrefs.set(app, t)
+            shoot("v234_home_$n", MainActivity::class.java)
+        }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-night-xxhdpi") fun lullV234Night() {
+        val app = RuntimeEnvironment.getApplication()
+        com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.LULL)
+        shoot("v234_lull_home_night", MainActivity::class.java)
+        shoot("v234_lull_scrollguard_night", com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java)
+    }
 }

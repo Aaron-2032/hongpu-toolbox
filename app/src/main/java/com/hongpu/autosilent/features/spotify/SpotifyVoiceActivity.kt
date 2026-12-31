@@ -151,11 +151,13 @@ class SpotifyVoiceActivity : Activity(), com.hongpu.autosilent.features.voicemsg
             AppTheme.APPLE -> Color.WHITE
             AppTheme.SWISS -> AppThemeLogic.SWISS_INK
             AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+            AppTheme.LULL -> AppThemeLogic.LULL_INK
         }
         val fg2 = when (uiTheme) {
             AppTheme.APPLE -> Color.argb(153, 235, 235, 245)
             AppTheme.SWISS -> AppThemeLogic.SWISS_INK_2
             AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK_2
+            AppTheme.LULL -> AppThemeLogic.LULL_INK_2
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
@@ -164,6 +166,7 @@ class SpotifyVoiceActivity : Activity(), com.hongpu.autosilent.features.voicemsg
                 AppTheme.APPLE -> setBackgroundColor(Color.BLACK)
                 AppTheme.SWISS -> setBackgroundColor(AppThemeLogic.SWISS_BG)
                 AppTheme.BRUTAL -> background = Ui.brutalDotBg(context)
+                AppTheme.LULL -> setBackgroundColor(AppThemeLogic.LULL_BG)
             }
         }
         micRing = FrameLayout(this).apply {
@@ -171,6 +174,7 @@ class SpotifyVoiceActivity : Activity(), com.hongpu.autosilent.features.voicemsg
                 AppTheme.APPLE -> GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(10, 132, 255)) }
                 AppTheme.SWISS -> Ui.swissBox(context, AppThemeLogic.SWISS_RED, borderDp = 2f)
                 AppTheme.BRUTAL -> Ui.brutalBox(context, AppThemeLogic.BRUTAL_LIME, borderDp = 2.5f, shadowDp = 5f)
+                AppTheme.LULL -> Ui.lullBlob(context, 5, AppThemeLogic.LULL_INK)
             }
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_mic)
@@ -200,11 +204,13 @@ class SpotifyVoiceActivity : Activity(), com.hongpu.autosilent.features.voicemsg
         AppTheme.APPLE -> fg
         AppTheme.SWISS -> if (primary) AppThemeLogic.SWISS_BG else AppThemeLogic.SWISS_INK
         AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+        AppTheme.LULL -> if (primary) Color.WHITE else AppThemeLogic.LULL_INK
     }, true).apply {
         background = when (uiTheme) {
             AppTheme.APPLE -> GradientDrawable().apply { setColor(bg); cornerRadius = dp(16).toFloat() }
             AppTheme.SWISS -> Ui.swissBox(context, if (primary) AppThemeLogic.SWISS_INK else AppThemeLogic.SWISS_BG, borderDp = 2f)
             AppTheme.BRUTAL -> Ui.brutalBox(context, if (primary) AppThemeLogic.BRUTAL_LIME else AppThemeLogic.BRUTAL_BG, borderDp = 2.5f, shadowDp = 4f)
+            AppTheme.LULL -> Ui.rounded(if (primary) AppThemeLogic.LULL_INK else AppThemeLogic.LULL_SOFT, dp(28).toFloat())
         }
         setOnClickListener { onClick() }
     }
@@ -214,7 +220,7 @@ class SpotifyVoiceActivity : Activity(), com.hongpu.autosilent.features.voicemsg
             uiTheme == AppTheme.APPLE -> color
             color == Color.WHITE -> if (uiTheme == AppTheme.SWISS) AppThemeLogic.SWISS_INK else AppThemeLogic.BRUTAL_INK
             color == Color.rgb(48, 209, 88) -> if (uiTheme == AppTheme.SWISS) AppThemeLogic.SWISS_INK else AppThemeLogic.BRUTAL_INK
-            color == Color.rgb(255, 69, 58) || color == Color.rgb(255, 159, 10) -> AppThemeLogic.SWISS_RED
+            color == Color.rgb(255, 69, 58) || color == Color.rgb(255, 159, 10) -> if (uiTheme == AppTheme.LULL) AppThemeLogic.LULL_ORANGE else AppThemeLogic.SWISS_RED
             else -> if (uiTheme == AppTheme.SWISS) AppThemeLogic.SWISS_INK else AppThemeLogic.BRUTAL_INK
         }
         status.text = s; status.setTextColor(resolved)

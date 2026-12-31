@@ -13,6 +13,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -26,7 +27,7 @@ import com.hongpu.autosilent.features.bankmode.BankMode
 import com.hongpu.autosilent.features.bankmode.BankModeActivity
 import com.hongpu.autosilent.update.UpdateCard
 
-/** 首頁：所有功能的入口（中樞），支援 Apple / 瑞士 / 粗獷三種即時切換風格。 */
+/** 首頁：所有功能的入口（中樞），支援 Apple / 瑞士 / 粗獷 / lull 四種即時切換風格。 */
 class MainActivity : Activity() {
     private lateinit var activeTheme: AppTheme
     private var appleList: Ui.Group? = null
@@ -40,6 +41,7 @@ class MainActivity : Activity() {
             AppTheme.APPLE -> buildAppleHome()
             AppTheme.SWISS -> buildSwissHome()
             AppTheme.BRUTAL -> buildBrutalHome()
+            AppTheme.LULL -> buildLullHome()
         }
         updateCard.check(silent = true) // 打開 App 時自動檢查更新
     }
@@ -266,6 +268,7 @@ class MainActivity : Activity() {
             AppTheme.APPLE -> renderAppleFeatures()
             AppTheme.SWISS -> renderSwissContent()
             AppTheme.BRUTAL -> renderBrutalContent()
+            AppTheme.LULL -> renderLullContent()
         }
     }
 
@@ -523,5 +526,187 @@ class MainActivity : Activity() {
         background = Ui.swissBox(this@MainActivity, AppThemeLogic.BRUTAL_BG, borderDp = 2f, borderColor = AppThemeLogic.BRUTAL_INK)
         setPadding(Ui.dp(this@MainActivity, 7), Ui.dp(this@MainActivity, 3), Ui.dp(this@MainActivity, 7), Ui.dp(this@MainActivity, 3))
         maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+    }
+
+    // ---------- 4. lull 極簡玩心風首頁 ----------
+
+    private fun lullGreeting(): String {
+        val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        return when (h) {
+            in 4..10 -> "good morning"
+            in 11..16 -> "good afternoon"
+            in 17..21 -> "good evening"
+            else -> "good night"
+        }
+    }
+
+    private fun buildLullHome() {
+        Ui.applyWindowStyle(this)
+        val c = this
+        val col = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(c, 20), Ui.dp(c, 14), Ui.dp(c, 20), Ui.dp(c, 36))
+        }
+        col.addView(Ui.text(c, lullGreeting(), 14f, Ui.LULL_GREETING).apply {
+            setPadding(Ui.dp(c, 4), Ui.dp(c, 6), 0, 0)
+        })
+        val hero = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(c, 4), 0, 0, Ui.dp(c, 18))
+        }
+        hero.addView(Ui.text(c, "小工具箱", 40f, AppThemeLogic.LULL_INK).apply {
+            typeface = Ui.lullTypeface(c, 500); letterSpacing = -0.01f
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // 圓形版本徽章（像 lull 右上角的圓形按鈕）
+        hero.addView(Ui.text(c, BuildConfig.VERSION_NAME, 13f, AppThemeLogic.LULL_INK, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setShape(android.graphics.drawable.GradientDrawable.OVAL)
+                setColor(Color.TRANSPARENT)
+                setStroke(maxOf(1, Ui.dpf(c, 1f).toInt()), AppThemeLogic.LULL_HAIRLINE)
+            }
+        }, LinearLayout.LayoutParams(Ui.dp(c, 46), Ui.dp(c, 46)))
+        col.addView(hero)
+
+        col.addView(Ui.themeSwitcher(c, activeTheme) { switchTheme(it) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = Ui.dp(c, 6)
+            })
+
+        dynamicHost = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(dynamicHost)
+
+        // 底部更新列
+        val foot = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(c, 4), Ui.dp(c, 22), 0, 0)
+        }
+        val fl = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        val verTitle = Ui.text(c, "v${BuildConfig.VERSION_NAME}", 18f, AppThemeLogic.LULL_INK, bold = true)
+        val verSub = Ui.text(c, "已是最新版本", 12.5f, AppThemeLogic.LULL_INK_2)
+        fl.addView(verTitle); fl.addView(verSub)
+        foot.addView(fl, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val updBtn = Ui.text(c, "檢查更新", 14.5f, AppThemeLogic.LULL_INK, bold = true).apply {
+            gravity = Gravity.CENTER; minHeight = Ui.dp(c, 42)
+            setPadding(Ui.dp(c, 18), 0, Ui.dp(c, 18), 0)
+            background = Ui.pressable(c, Ui.rounded(AppThemeLogic.LULL_CARD, Ui.dpf(c, 21f)), Ui.dpf(c, 21f))
+        }
+        foot.addView(updBtn)
+        col.addView(foot)
+        updateCard = UpdateCard(c, verTitle, verSub, updBtn)
+
+        setContentView(ScrollView(c).apply {
+            isFillViewport = true; setBackgroundColor(AppThemeLogic.LULL_BG); addView(col)
+        })
+    }
+
+    /** 功能狀態 → 形狀份量：未啟用／未連結為空心圓，啟用為實心圓，狀態越豐富花瓣越多。 */
+    private fun lullLevel(f: Feature): Int {
+        val s = f.status(this)?.trim().orEmpty()
+        if (s.isEmpty()) return 1
+        if (s.startsWith("未") || s.startsWith("尚未")) return 0
+        val parts = s.split("・", "·").size
+        return (parts + 1).coerceIn(2, 5)
+    }
+
+    private fun lullSectionLabel(label: String, trailing: View? = null) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        setPadding(Ui.dp(context, 18), Ui.dp(context, 22), Ui.dp(context, 14), Ui.dp(context, 8))
+        addView(Ui.text(context, Ui.lullParen(label), 13f, AppThemeLogic.LULL_INK_2).apply { letterSpacing = 0.06f },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (trailing != null) addView(trailing)
+    }
+
+    private fun renderLullContent() {
+        val host = dynamicHost ?: return
+        val c = this
+        host.removeAllViews()
+        val feats = nonMasterFeatures()
+
+        // ( today )：總開關＋點點進度（啟用中的功能數）
+        val active = feats.count { lullLevel(it) > 0 }
+        val dots = View(c).apply { background = Ui.lullDots(c, feats.size, active) }
+        val dotsLabel = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(dots, LinearLayout.LayoutParams(Ui.dp(c, 11 * feats.size + 3 * (feats.size - 1)), Ui.dp(c, 11)))
+            addView(Ui.text(c, "  $active / ${feats.size}", 12.5f, AppThemeLogic.LULL_INK_2))
+        }
+        host.addView(lullSectionLabel("today", dotsLabel))
+
+        val running = !BankMode.isOn(c)
+        val master = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = Ui.rounded(AppThemeLogic.LULL_CARD, Ui.dpf(c, 28f))
+            setPadding(Ui.dp(c, 18), Ui.dp(c, 16), Ui.dp(c, 16), Ui.dp(c, 16))
+        }
+        val blobLevel = if (running) (active + 1).coerceIn(1, 5) else 0
+        val blob = FrameLayout(c).apply {
+            background = Ui.lullBlob(c, blobLevel)
+            addView(Ui.text(c, "${feats.size}", 17f, if (running) Color.WHITE else AppThemeLogic.LULL_INK_2, bold = true).apply {
+                gravity = Gravity.CENTER
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        master.addView(blob, LinearLayout.LayoutParams(Ui.dp(c, 54), Ui.dp(c, 54)).apply { marginEnd = Ui.dp(c, 14) })
+        val mleft = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.pressable(c, null, Ui.dpf(c, 16f))
+            setOnClickListener { startActivity(Intent(c, BankModeActivity::class.java)) }
+        }
+        mleft.addView(Ui.text(c, "小工具總開關", 19f, AppThemeLogic.LULL_INK, bold = true))
+        mleft.addView(Ui.text(c, if (running) "運作中" else "已暫停", 13.5f, AppThemeLogic.LULL_INK_2).apply {
+            setPadding(0, Ui.dp(c, 2), 0, 0)
+        })
+        master.addView(mleft, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val sw = Ui.switch(c) { toggleMasterSwitch() }
+        Ui.setChecked(sw, running)
+        master.addView(sw)
+        host.addView(master)
+
+        // ( tools )：白色大圓角清單，每列左側是隨狀態變形的小圓形
+        host.addView(lullSectionLabel("tools"))
+        val list = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.rounded(AppThemeLogic.LULL_CARD, Ui.dpf(c, 28f))
+            clipToOutline = true
+        }
+        feats.forEachIndexed { idx, f ->
+            if (idx > 0) list.addView(Ui.divider(c, Ui.dp(c, 70)))
+            val level = lullLevel(f)
+            val row = LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = Ui.dp(c, 68)
+                setPadding(Ui.dp(c, 16), Ui.dp(c, 10), Ui.dp(c, 16), Ui.dp(c, 10))
+                background = Ui.pressable(c, null)
+                setOnClickListener { startActivity(Intent(c, f.screen)) }
+            }
+            val shape = FrameLayout(c).apply {
+                background = Ui.lullBlob(c, level)
+                addView(android.widget.ImageView(c).apply {
+                    setImageResource(f.icon)
+                    setColorFilter(if (level == 0) AppThemeLogic.LULL_INK_2 else Color.WHITE)
+                }, FrameLayout.LayoutParams(Ui.dp(c, 19), Ui.dp(c, 19), Gravity.CENTER))
+            }
+            row.addView(shape, LinearLayout.LayoutParams(Ui.dp(c, 42), Ui.dp(c, 42)).apply { marginEnd = Ui.dp(c, 14) })
+            val mid = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+            mid.addView(Ui.text(c, f.title, 17f, AppThemeLogic.LULL_INK, bold = true))
+            val st = LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, Ui.dp(c, 2), 0, 0)
+            }
+            st.addView(View(c).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setShape(android.graphics.drawable.GradientDrawable.OVAL)
+                    setColor(if (level == 0) AppThemeLogic.LULL_SOFT else AppThemeLogic.lullDotColor(idx))
+                }
+            }, LinearLayout.LayoutParams(Ui.dp(c, 6), Ui.dp(c, 6)).apply { marginEnd = Ui.dp(c, 6) })
+            st.addView(Ui.text(c, f.status(c) ?: f.description, 13f, AppThemeLogic.LULL_INK_2).apply {
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            })
+            mid.addView(st)
+            row.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(Ui.text(c, "›", 22f, AppThemeLogic.LULL_INK_3).apply { setPadding(Ui.dp(c, 6), 0, 0, Ui.dp(c, 2)) })
+            list.addView(row)
+        }
+        host.addView(list)
     }
 }

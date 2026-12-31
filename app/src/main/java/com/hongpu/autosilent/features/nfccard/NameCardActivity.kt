@@ -53,6 +53,7 @@ class NameCardActivity : Activity() {
             AppTheme.APPLE -> Color.BLACK
             AppTheme.SWISS -> AppThemeLogic.SWISS_BG
             AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_BG
+            AppTheme.LULL -> AppThemeLogic.LULL_BG
         }
         if (theme != AppTheme.APPLE) Ui.applyWindowStyle(this)
 
@@ -73,11 +74,13 @@ class NameCardActivity : Activity() {
             AppTheme.APPLE -> Color.WHITE
             AppTheme.SWISS -> AppThemeLogic.SWISS_INK
             AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+            AppTheme.LULL -> AppThemeLogic.LULL_INK
         }
         val fg2 = when (theme) {
             AppTheme.APPLE -> Color.LTGRAY
             AppTheme.SWISS -> AppThemeLogic.SWISS_INK_2
             AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK_2
+            AppTheme.LULL -> AppThemeLogic.LULL_INK_2
         }
         fun tv(t: String, size: Float, color: Int = fg, bold: Boolean = false) = TextView(c).apply {
             text = t; textSize = size; setTextColor(color); gravity = Gravity.CENTER
@@ -102,6 +105,7 @@ class NameCardActivity : Activity() {
                 AppTheme.APPLE -> Ui.rounded(Color.rgb(44, 44, 46), Ui.dpf(c, 12f))
                 AppTheme.SWISS -> Ui.swissBox(c, AppThemeLogic.SWISS_BG, borderDp = 1.5f)
                 AppTheme.BRUTAL -> Ui.brutalBox(c, AppThemeLogic.BRUTAL_BG, borderDp = 2.5f, shadowDp = 3f)
+                AppTheme.LULL -> Ui.rounded(AppThemeLogic.LULL_SOFT, Ui.dpf(c, 22f))
             }
             val p = Ui.dp(c, if (theme == AppTheme.SWISS) 2 else 3); setPadding(p, p, p, p)
             val lp = { LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
@@ -116,6 +120,7 @@ class NameCardActivity : Activity() {
                 AppTheme.APPLE -> Ui.rounded(Color.WHITE, Ui.dpf(c, 20f))
                 AppTheme.SWISS -> Ui.swissBox(c, Color.WHITE, borderDp = 2f)
                 AppTheme.BRUTAL -> Ui.brutalBox(c, Color.WHITE, borderDp = 2.5f, shadowDp = 5f)
+                AppTheme.LULL -> Ui.rounded(Color.WHITE, Ui.dpf(c, 28f))
             }
             val p = Ui.dp(c, 14); setPadding(p, p, p, p)
         }
@@ -127,10 +132,11 @@ class NameCardActivity : Activity() {
             AppTheme.APPLE -> Color.rgb(48, 209, 88)
             AppTheme.SWISS -> AppThemeLogic.SWISS_RED
             AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+            AppTheme.LULL -> AppThemeLogic.LULL_INK
         }
         countText = tv("", 22f, countColor, bold = true).apply { setPadding(0, Ui.dp(c, 16), 0, Ui.dp(c, 4)) }
         root.addView(countText)
-        nfcWarn = tv("NFC 未開啟，現在只能用 QR Code", 16f, if (theme == AppTheme.APPLE) Color.rgb(255, 159, 10) else AppThemeLogic.SWISS_RED, bold = theme != AppTheme.APPLE)
+        nfcWarn = tv("NFC 未開啟，現在只能用 QR Code", 16f, when (theme) { AppTheme.APPLE -> Color.rgb(255, 159, 10); AppTheme.LULL -> AppThemeLogic.LULL_ORANGE; else -> AppThemeLogic.SWISS_RED }, bold = theme != AppTheme.APPLE)
         root.addView(nfcWarn)
         nfcBtn = Ui.tintedButton(c, "開啟 NFC 設定", if (theme == AppTheme.APPLE) Color.rgb(10, 132, 255) else Ui.blue(c)) {
             try { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) } catch (_: Exception) {}
@@ -151,11 +157,13 @@ class NameCardActivity : Activity() {
             AppTheme.APPLE -> Color.WHITE
             AppTheme.SWISS -> AppThemeLogic.SWISS_BG
             AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+            AppTheme.LULL -> Color.WHITE
         }, bold = true).apply {
             background = when (theme) {
                 AppTheme.APPLE -> Ui.rounded(Color.rgb(44, 44, 46), Ui.dpf(c, 14f))
                 AppTheme.SWISS -> Ui.swissBox(c, AppThemeLogic.SWISS_INK, borderDp = 2f)
                 AppTheme.BRUTAL -> Ui.brutalBox(c, AppThemeLogic.BRUTAL_LIME, borderDp = 2.5f, shadowDp = 4f)
+                AppTheme.LULL -> Ui.rounded(AppThemeLogic.LULL_INK, Ui.dpf(c, 28f))
             }
             setOnClickListener { finish() }
         }
@@ -210,6 +218,10 @@ class NameCardActivity : Activity() {
                     v.setBackgroundColor(if (on) AppThemeLogic.BRUTAL_LIME else Color.TRANSPARENT)
                     v.setTextColor(AppThemeLogic.BRUTAL_INK)
                 }
+                AppTheme.LULL -> {
+                    v.background = if (on) Ui.rounded(AppThemeLogic.LULL_CARD, Ui.dpf(this, 19f)) else null
+                    v.setTextColor(if (on) AppThemeLogic.LULL_INK else AppThemeLogic.LULL_INK_2)
+                }
             }
         }
         val url = NfcCard.shareUrl(this)
@@ -231,6 +243,7 @@ class NameCardActivity : Activity() {
             AppTheme.APPLE -> Color.rgb(16, 92, 40)
             AppTheme.SWISS -> AppThemeLogic.SWISS_RED
             AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_LIME
+            AppTheme.LULL -> 0xFFDDF1E9.toInt()
         })
         try {
             @Suppress("DEPRECATION")

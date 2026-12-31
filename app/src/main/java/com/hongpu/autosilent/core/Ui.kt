@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -34,7 +35,7 @@ import android.widget.Toast
 import com.hongpu.autosilent.R
 
 /**
- * 共用 UI 元件（支援三種前端設計風格：Apple HIG / 瑞士字體排印風 / 新粗獷機能風）。
+ * 共用 UI 元件（支援四種前端設計風格：Apple HIG / 瑞士字體排印風 / 新粗獷機能風 / lull 極簡玩心風）。
  * 透過 [ThemePrefs] 讀取目前主題，App 內所有使用 Ui.* 的頁面自動切換風格。
  */
 object Ui {
@@ -47,30 +48,35 @@ object Ui {
         AppTheme.APPLE -> c(ctx, R.color.label)
         AppTheme.SWISS -> AppThemeLogic.SWISS_INK
         AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+        AppTheme.LULL -> AppThemeLogic.LULL_INK
     }
 
     fun label2(ctx: Context) = when (theme(ctx)) {
         AppTheme.APPLE -> c(ctx, R.color.label_2)
         AppTheme.SWISS -> AppThemeLogic.SWISS_INK_2
         AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK_2
+        AppTheme.LULL -> AppThemeLogic.LULL_INK_2
     }
 
     fun separator(ctx: Context) = when (theme(ctx)) {
         AppTheme.APPLE -> c(ctx, R.color.separator)
         AppTheme.SWISS -> AppThemeLogic.SWISS_INK
         AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+        AppTheme.LULL -> AppThemeLogic.LULL_LINE
     }
 
     fun bgColor(ctx: Context) = when (theme(ctx)) {
         AppTheme.APPLE -> c(ctx, R.color.bg_grouped)
         AppTheme.SWISS -> AppThemeLogic.SWISS_BG
         AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_BG
+        AppTheme.LULL -> AppThemeLogic.LULL_BG
     }
 
     fun surfaceColor(ctx: Context) = when (theme(ctx)) {
         AppTheme.APPLE -> c(ctx, R.color.surface)
         AppTheme.SWISS -> AppThemeLogic.SWISS_BG
         AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_BG
+        AppTheme.LULL -> AppThemeLogic.LULL_CARD
     }
 
     // 語意色：保留可區分的色值，讓 setPill / button / badge 在各主題內對應成正確的配色
@@ -87,6 +93,8 @@ object Ui {
     val GREEN = Color.rgb(52, 199, 89)
     val RED = Color.rgb(255, 59, 48)
     val ORANGE = Color.rgb(255, 149, 0)
+
+    val LULL_GREETING = 0xFFA3A3A7.toInt()
 
     fun dp(ctx: Context, v: Int) = (v * ctx.resources.displayMetrics.density).toInt()
     fun dpf(ctx: Context, v: Float) = v * ctx.resources.displayMetrics.density
@@ -211,11 +219,111 @@ object Ui {
 
     fun brutalDotBg(ctx: Context): Drawable = BrutalDotBgDrawable(dpf(ctx, 14f), dpf(ctx, 1f))
 
+    // ---- lull 極簡玩心風：字體、隨份量變形的圓形、點點 ----
+
+    private var lullRegular: Typeface? = null
+    private var lullMedium: Typeface? = null
+    private var lullSemibold: Typeface? = null
+
+    /** lull 風字體：Work Sans（SIL OFL 授權），中文字自動回退系統字體。 */
+    fun lullTypeface(ctx: Context, weight: Int = 400): Typeface = try {
+        when {
+            weight >= 600 -> lullSemibold ?: ctx.resources.getFont(R.font.work_sans_semibold)!!.also { lullSemibold = it }
+            weight >= 500 -> lullMedium ?: ctx.resources.getFont(R.font.work_sans_medium)!!.also { lullMedium = it }
+            else -> lullRegular ?: ctx.resources.getFont(R.font.work_sans_regular)!!.also { lullRegular = it }
+        }
+    } catch (_: Exception) {
+        Typeface.create("sans-serif", if (weight >= 500) Typeface.BOLD else Typeface.NORMAL)
+    }
+
+    /**
+     * 隨份量變形的圓形（靈感來自日曆「行程越多、日期形狀越豐富」）：
+     * level 0＝空心細圓、1＝實心圓、2～5＝4／6／8／10 瓣圓潤花形。
+     */
+    class LullBlobDrawable(
+        private val level: Int,
+        private val fillColor: Int,
+        private val strokeColor: Int,
+        private val strokePx: Float,
+    ) : Drawable() {
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = fillColor }
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = strokeColor; strokeWidth = strokePx }
+        private val path = Path()
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.width() <= 0 || b.height() <= 0) return
+            val cx = b.exactCenterX(); val cy = b.exactCenterY()
+            val inset = if (level <= 0) strokePx else 0f
+            val maxR = minOf(b.width(), b.height()) / 2f - inset
+            val lobes = AppThemeLogic.lullLobes(level)
+            path.reset()
+            if (lobes == 0) {
+                path.addCircle(cx, cy, maxR, Path.Direction.CW)
+            } else {
+                val amp = 0.075f + 0.012f * (level - 2)
+                val base = maxR / (1f + amp)
+                val steps = 240
+                for (i in 0..steps) {
+                    val th = (2.0 * Math.PI * i / steps).toFloat()
+                    // 4 瓣時轉 45°，讓形狀是圓角方形而不是菱形（較接近 lull 的柔和日期形狀）
+                    val phase = if (lobes == 4) Math.PI / lobes else 0.0
+                    val r = base * (1f + amp * Math.cos(lobes * (th - phase)).toFloat())
+                    val x = cx + r * Math.cos(th.toDouble() - Math.PI / 2).toFloat()
+                    val y = cy + r * Math.sin(th.toDouble() - Math.PI / 2).toFloat()
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                path.close()
+            }
+            if (level <= 0) canvas.drawPath(path, stroke) else canvas.drawPath(path, fill)
+        }
+
+        override fun setAlpha(alpha: Int) { fill.alpha = alpha; stroke.alpha = alpha }
+        override fun setColorFilter(cf: ColorFilter?) { fill.colorFilter = cf; stroke.colorFilter = cf }
+        @Deprecated("Deprecated in Java") override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    fun lullBlob(ctx: Context, level: Int, fill: Int = AppThemeLogic.LULL_INK, stroke: Int = AppThemeLogic.LULL_INK_3): Drawable =
+        LullBlobDrawable(level.coerceIn(0, 5), fill, stroke, dpf(ctx, 1.4f))
+
+    /** 一排小圓點：前 [filled] 顆為實心墨色，其餘為淡灰（像一天進度的點點）。 */
+    class LullDotsDrawable(
+        private val count: Int,
+        private val filled: Int,
+        private val onColor: Int,
+        private val offColor: Int,
+        private val gapPx: Float,
+    ) : Drawable() {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (count <= 0 || b.width() <= 0) return
+            val d = minOf(b.height().toFloat(), (b.width() - gapPx * (count - 1)) / count)
+            val r = d / 2f
+            val cy = b.exactCenterY()
+            for (i in 0 until count) {
+                p.color = if (i < filled) onColor else offColor
+                canvas.drawCircle(b.left + r + i * (d + gapPx), cy, r, p)
+            }
+        }
+        fun preferredWidth(heightPx: Float): Float = heightPx * count + gapPx * (count - 1)
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(cf: ColorFilter?) {}
+        @Deprecated("Deprecated in Java") override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    fun lullDots(ctx: Context, count: Int, filled: Int): LullDotsDrawable =
+        LullDotsDrawable(count, filled.coerceIn(0, count), AppThemeLogic.LULL_INK, AppThemeLogic.LULL_SOFT, dpf(ctx, 3f))
+
+    /** lull 括號小標：「( 功能 )」。 */
+    fun lullParen(s: String): String = "( $s )"
+
     /** 給自訂容器（如 SpotifyActivity 的歌單列表）用的主題化卡片底。 */
     fun cardBg(ctx: Context, fillOverride: Int? = null): Drawable = when (theme(ctx)) {
         AppTheme.APPLE -> rounded(fillOverride ?: c(ctx, R.color.surface), dpf(ctx, 14f))
         AppTheme.SWISS -> swissBox(ctx, fillOverride ?: AppThemeLogic.SWISS_BG, borderDp = 0f)
         AppTheme.BRUTAL -> brutalBox(ctx, fillOverride ?: AppThemeLogic.BRUTAL_BG, borderDp = 2.5f, shadowDp = 4f)
+        AppTheme.LULL -> rounded(fillOverride ?: AppThemeLogic.LULL_CARD, dpf(ctx, 26f))
     }
 
     /** 依主題建立列與列之間的分隔線。 */
@@ -234,15 +342,28 @@ object Ui {
             setBackgroundColor(AppThemeLogic.BRUTAL_INK)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(2, dp(ctx, 2)))
         }
+        AppTheme.LULL -> View(ctx).apply {
+            setBackgroundColor(AppThemeLogic.LULL_LINE)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, dp(ctx, 1))).apply {
+                marginStart = if (appleInsetPx > 0) dp(ctx, 18) else 0
+                marginEnd = dp(ctx, 18)
+            }
+        }
     }
 
     /** 點擊時的回饋（瑞士／粗獷用 0px 直角）。 */
     fun pressable(ctx: Context, base: Drawable?, radius: Float = 0f): Drawable {
-        val r = if (theme(ctx) == AppTheme.APPLE) radius else 0f
-        val rippleColor = when (theme(ctx)) {
+        val th = theme(ctx)
+        val r = when (th) {
+            AppTheme.APPLE -> radius
+            AppTheme.LULL -> if (radius > 0f) radius else dpf(ctx, 18f)
+            else -> 0f
+        }
+        val rippleColor = when (th) {
             AppTheme.APPLE -> c(ctx, R.color.fill)
             AppTheme.SWISS -> 0x1F101010
             AppTheme.BRUTAL -> 0x22111111
+            AppTheme.LULL -> 0x141C1C1E
         }
         val mask = if (r > 0f) rounded(Color.WHITE, r) else ColorDrawable(Color.WHITE)
         return RippleDrawable(ColorStateList.valueOf(rippleColor), base, mask)
@@ -251,7 +372,9 @@ object Ui {
     fun text(ctx: Context, s: CharSequence = "", sp: Float = 17f, color: Int = label(ctx), bold: Boolean = false) =
         TextView(ctx).apply {
             text = s; setTextSize(TypedValue.COMPLEX_UNIT_SP, sp); setTextColor(color)
-            if (bold) {
+            if (theme(ctx) == AppTheme.LULL) {
+                typeface = lullTypeface(ctx, if (bold) 500 else 400)
+            } else if (bold) {
                 typeface = if (theme(ctx) == AppTheme.APPLE) Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 else Typeface.create("sans-serif", Typeface.BOLD)
             }
@@ -325,6 +448,24 @@ object Ui {
                 }
                 row
             }
+            AppTheme.LULL -> {
+                // 淺灰膠囊軌道＋選中的白色膠囊
+                val bar = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    background = rounded(AppThemeLogic.LULL_SOFT, dpf(ctx, 22f))
+                    setPadding(dp(ctx, 3), dp(ctx, 3), dp(ctx, 3), dp(ctx, 3))
+                }
+                opts.forEach { (t, label) ->
+                    val on = t == current
+                    val cell = text(ctx, label, 14f, if (on) AppThemeLogic.LULL_INK else AppThemeLogic.LULL_INK_2, bold = on).apply {
+                        gravity = Gravity.CENTER; minHeight = dp(ctx, 38)
+                        background = if (on) rounded(AppThemeLogic.LULL_CARD, dpf(ctx, 19f)) else null
+                        setOnClickListener { if (t != current) onPick(t) }
+                    }
+                    bar.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                }
+                bar
+            }
         }
     }
 
@@ -343,6 +484,7 @@ object Ui {
                 AppTheme.APPLE -> setPadding(dp(a, 16), dp(a, 8), dp(a, 16), dp(a, 40))
                 AppTheme.SWISS -> setPadding(dp(a, 20), dp(a, 10), dp(a, 20), dp(a, 44))
                 AppTheme.BRUTAL -> setPadding(dp(a, 16), dp(a, 10), dp(a, 16), dp(a, 44))
+                AppTheme.LULL -> setPadding(dp(a, 18), dp(a, 8), dp(a, 18), dp(a, 44))
             }
         }
         when (t) {
@@ -407,6 +549,35 @@ object Ui {
                     setPadding(dp(a, 2), dp(a, 10), dp(a, 2), dp(a, 2))
                 })
             }
+            AppTheme.LULL -> {
+                if (back) {
+                    val backBtn = text(a, "‹", 26f, AppThemeLogic.LULL_INK).apply {
+                        gravity = Gravity.CENTER
+                        background = pressable(a, GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL; setColor(Color.TRANSPARENT)
+                            setStroke(maxOf(1, dpf(a, 1f).toInt()), AppThemeLogic.LULL_HAIRLINE)
+                        }, dpf(a, 21f))
+                        setPadding(0, 0, 0, dp(a, 3))
+                        setOnClickListener { a.finish() }
+                        contentDescription = "返回小工具箱"
+                    }
+                    col.addView(backBtn, LinearLayout.LayoutParams(dp(a, 42), dp(a, 42)).apply {
+                        topMargin = dp(a, 8); bottomMargin = dp(a, 14)
+                    })
+                }
+                col.addView(text(a, lullParen("toolbox"), 13f, AppThemeLogic.LULL_INK_3).apply {
+                    letterSpacing = 0.06f
+                    setPadding(dp(a, 4), dp(a, if (back) 0 else 22), 0, dp(a, 2))
+                })
+                col.addView(text(a, title, 36f, AppThemeLogic.LULL_INK, bold = true).apply {
+                    typeface = lullTypeface(a, 500)
+                    letterSpacing = -0.01f
+                    setPadding(dp(a, 4), 0, 0, dp(a, 2))
+                })
+                if (subtitle != null) col.addView(text(a, subtitle, 14f, AppThemeLogic.LULL_INK_2).apply {
+                    setPadding(dp(a, 4), 0, 0, dp(a, 4))
+                })
+            }
         }
         val scroll = ScrollView(a).apply {
             isFillViewport = true
@@ -414,6 +585,7 @@ object Ui {
                 AppTheme.APPLE -> setBackgroundColor(c(a, R.color.bg_grouped))
                 AppTheme.SWISS -> setBackgroundColor(AppThemeLogic.SWISS_BG)
                 AppTheme.BRUTAL -> background = brutalDotBg(a)
+                AppTheme.LULL -> setBackgroundColor(AppThemeLogic.LULL_BG)
             }
             addView(col)
         }
@@ -439,18 +611,23 @@ object Ui {
                     setColor(AppThemeLogic.BRUTAL_YELLOW)
                     setStroke(maxOf(2, dpf(ctx, 1.8f).toInt()), AppThemeLogic.BRUTAL_INK)
                 }
+                AppTheme.LULL -> {
+                    setColor(AppThemeLogic.LULL_CARD)
+                    setStroke(maxOf(1, dpf(ctx, 1f).toInt()), AppThemeLogic.LULL_HAIRLINE)
+                }
             }
         }
         val fg = when (t) {
             AppTheme.APPLE -> label2(ctx)
             AppTheme.SWISS -> AppThemeLogic.SWISS_INK
             AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+            AppTheme.LULL -> AppThemeLogic.LULL_INK
         }
         val glyph = TextView(ctx).apply {
             text = "i"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setTextColor(fg)
-            typeface = Typeface.create("serif", Typeface.BOLD)
+            typeface = if (t == AppTheme.LULL) lullTypeface(ctx, 500) else Typeface.create("serif", Typeface.BOLD)
             gravity = Gravity.CENTER
             includeFontPadding = false
             background = circle
@@ -488,6 +665,10 @@ object Ui {
                 }
                 AppTheme.BRUTAL -> {
                     background = brutalBox(ctx, AppThemeLogic.BRUTAL_BG, borderDp = 2.5f, shadowDp = 4f)
+                }
+                AppTheme.LULL -> {
+                    background = rounded(AppThemeLogic.LULL_CARD, dpf(ctx, 26f))
+                    clipToOutline = true
                 }
             }
         }
@@ -576,6 +757,28 @@ object Ui {
                         setPadding(dp(ctx, 4), dp(ctx, 8), dp(ctx, 4), 0)
                     }.also { parent.addView(it) } else null
                 }
+                AppTheme.LULL -> {
+                    if (header != null) {
+                        val tv = text(ctx, lullParen(header), 13f, AppThemeLogic.LULL_INK_2).apply { letterSpacing = 0.06f }
+                        if (info != null) {
+                            val hdr = LinearLayout(ctx).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(ctx, 18), dp(ctx, 18), dp(ctx, 6), dp(ctx, 6))
+                                addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                                addView(infoButton(ctx, header, info))
+                            }
+                            parent.addView(hdr, mp())
+                        } else {
+                            tv.setPadding(dp(ctx, 18), dp(ctx, 28), dp(ctx, 18), dp(ctx, 8))
+                            parent.addView(tv)
+                        }
+                    } else parent.addView(View(ctx), LinearLayout.LayoutParams(1, dp(ctx, 22)))
+                    parent.addView(card, mp())
+                    footerView = if (footer != null) text(ctx, footer, 12.5f, AppThemeLogic.LULL_INK_2).apply {
+                        setPadding(dp(ctx, 18), dp(ctx, 8), dp(ctx, 18), 0)
+                    }.also { parent.addView(it) } else null
+                }
             }
         }
 
@@ -609,6 +812,12 @@ object Ui {
                 addView(ImageView(ctx).apply { setImageResource(icon); setColorFilter(AppThemeLogic.BRUTAL_INK) },
                     FrameLayout.LayoutParams(dp(ctx, (size * 0.60f).toInt()), dp(ctx, (size * 0.60f).toInt()), Gravity.CENTER))
             }
+            AppTheme.LULL -> {
+                // 淡灰圓底＋細線墨色圖示（像 lull 的圓形按鈕與線條圖示）
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(AppThemeLogic.LULL_BG) }
+                addView(ImageView(ctx).apply { setImageResource(icon); setColorFilter(AppThemeLogic.LULL_INK) },
+                    FrameLayout.LayoutParams(dp(ctx, (size * 0.54f).toInt()), dp(ctx, (size * 0.54f).toInt()), Gravity.CENTER))
+            }
         }
         layoutParams = LinearLayout.LayoutParams(dp(ctx, size), dp(ctx, size))
     }
@@ -626,6 +835,7 @@ object Ui {
                 AppTheme.APPLE -> setPadding(dp(ctx, 16), dp(ctx, 9), dp(ctx, 14), dp(ctx, 9))
                 AppTheme.SWISS -> setPadding(0, dp(ctx, 11), 0, dp(ctx, 11))
                 AppTheme.BRUTAL -> setPadding(dp(ctx, 14), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11))
+                AppTheme.LULL -> setPadding(dp(ctx, 18), dp(ctx, 11), dp(ctx, 16), dp(ctx, 11))
             }
         }
         // 瑞士風：無裝飾圖示泡泡；Apple 與粗獷風保留主題化圖示
@@ -635,7 +845,7 @@ object Ui {
             })
         }
         val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val t = text(ctx, title, if (th == AppTheme.APPLE) 17f else 17.5f, label(ctx), bold = th != AppTheme.APPLE)
+        val t = text(ctx, title, if (th == AppTheme.APPLE || th == AppTheme.LULL) 17f else 17.5f, label(ctx), bold = th == AppTheme.SWISS || th == AppTheme.BRUTAL)
         val s = text(ctx, subtitle ?: "", 13f, label2(ctx)).apply { visibility = if (subtitle.isNullOrEmpty()) View.GONE else View.VISIBLE }
         texts.addView(t); texts.addView(s)
         v.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -652,6 +862,9 @@ object Ui {
                 AppTheme.BRUTAL -> v.addView(text(ctx, "→", 18f, AppThemeLogic.BRUTAL_INK, bold = true).apply {
                     setPadding(dp(ctx, 6), 0, 0, 0)
                 })
+                AppTheme.LULL -> v.addView(text(ctx, "›", 22f, AppThemeLogic.LULL_INK_3).apply {
+                    setPadding(dp(ctx, 6), 0, 0, dp(ctx, 2))
+                })
             }
         }
         if (onClick != null) { v.background = pressable(ctx, null); v.setOnClickListener { onClick() } }
@@ -665,13 +878,14 @@ object Ui {
             color == null -> label2(ctx)
             theme(ctx) == AppTheme.SWISS -> swissAccentColor(ctx, color)
             theme(ctx) == AppTheme.BRUTAL -> AppThemeLogic.BRUTAL_INK
+            theme(ctx) == AppTheme.LULL -> if (color == red(ctx) || color == orange(ctx)) AppThemeLogic.LULL_ORANGE else AppThemeLogic.LULL_INK_2
             else -> color
         }
         r.subtitle.setTextColor(resolved)
     }
 
     /** 右側數值文字。 */
-    fun value(ctx: Context, s: String = "") = text(ctx, s, 16f, label2(ctx), bold = theme(ctx) != AppTheme.APPLE).apply {
+    fun value(ctx: Context, s: String = "") = text(ctx, s, 16f, label2(ctx), bold = theme(ctx) == AppTheme.SWISS || theme(ctx) == AppTheme.BRUTAL).apply {
         maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = dp(ctx, 180)
     }
 
@@ -691,6 +905,10 @@ object Ui {
                 thumbTintList = ColorStateList(states, intArrayOf(AppThemeLogic.BRUTAL_INK, AppThemeLogic.BRUTAL_INK))
                 trackTintList = ColorStateList(states, intArrayOf(AppThemeLogic.BRUTAL_LIME, AppThemeLogic.BRUTAL_TRACK_OFF))
             }
+            AppTheme.LULL -> {
+                thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, Color.WHITE))
+                trackTintList = ColorStateList(states, intArrayOf(AppThemeLogic.LULL_INK, AppThemeLogic.LULL_SOFT))
+            }
         }
         trackTintMode = android.graphics.PorterDuff.Mode.SRC
         setOnCheckedChangeListener { b, on -> if (b.tag != "quiet") onChange(on) }
@@ -706,6 +924,7 @@ object Ui {
             AppTheme.APPLE -> setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4))
             AppTheme.SWISS -> setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
             AppTheme.BRUTAL -> setPadding(dp(ctx, 9), dp(ctx, 4), dp(ctx, 9), dp(ctx, 4))
+            AppTheme.LULL -> setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4))
         }
         maxLines = 1
         setPill(this, s, color)
@@ -740,7 +959,30 @@ object Ui {
                 p.setTextColor(AppThemeLogic.BRUTAL_INK)
                 p.background = swissBox(ctx, brutalTintColor(ctx, color), borderDp = 2f, borderColor = AppThemeLogic.BRUTAL_INK)
             }
+            AppTheme.LULL -> {
+                // 小圓點＋灰字，放在淡灰膠囊上
+                val dot = if (color == gray(ctx)) AppThemeLogic.LULL_INK_3 else lullSoftColor(ctx, color)
+                val span = android.text.SpannableString("●  $s")
+                span.setSpan(android.text.style.ForegroundColorSpan(dot), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                span.setSpan(android.text.style.RelativeSizeSpan(0.7f), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                p.text = span
+                p.setTextColor(AppThemeLogic.LULL_INK)
+                p.typeface = lullTypeface(ctx, 500)
+                p.background = rounded(AppThemeLogic.LULL_BG, dpf(ctx, 20f))
+            }
         }
+    }
+
+    /** lull 柔和點色：把系統語意色對應到 lull 的柔和彩色小圓點。 */
+    fun lullSoftColor(ctx: Context, color: Int): Int = when (color) {
+        blue(ctx) -> AppThemeLogic.LULL_BLUE
+        green(ctx) -> AppThemeLogic.LULL_GREEN
+        orange(ctx) -> AppThemeLogic.LULL_ORANGE
+        red(ctx), pink(ctx) -> AppThemeLogic.LULL_PINK
+        indigo(ctx) -> AppThemeLogic.LULL_PURPLE
+        teal(ctx) -> AppThemeLogic.LULL_GREEN
+        gray(ctx) -> AppThemeLogic.LULL_INK_3
+        else -> AppThemeLogic.LULL_YELLOW
     }
 
     /** 主要按鈕（全寬）。 */
@@ -760,6 +1002,12 @@ object Ui {
                 val fill = if (color == red(ctx)) AppThemeLogic.BRUTAL_PINK else AppThemeLogic.BRUTAL_LIME
                 setTextColor(AppThemeLogic.BRUTAL_INK)
                 background = pressable(ctx, brutalBox(ctx, fill, borderDp = 2.5f, shadowDp = 4f))
+            }
+            AppTheme.LULL -> {
+                setTextColor(if (color == red(ctx)) AppThemeLogic.LULL_INK else Color.WHITE)
+                typeface = lullTypeface(ctx, 500)
+                val fill = if (color == red(ctx)) AppThemeLogic.LULL_SOFT else AppThemeLogic.LULL_INK
+                background = pressable(ctx, rounded(fill, dpf(ctx, 28f)), dpf(ctx, 28f))
             }
         }
         setOnClickListener { onClick() }
@@ -785,6 +1033,11 @@ object Ui {
                 val fill = if (color == red(ctx)) AppThemeLogic.BRUTAL_PINK else AppThemeLogic.BRUTAL_YELLOW
                 background = pressable(ctx, brutalBox(ctx, fill, borderDp = 2.5f, shadowDp = 3f))
             }
+            AppTheme.LULL -> {
+                setTextColor(if (color == red(ctx)) AppThemeLogic.LULL_ORANGE else AppThemeLogic.LULL_INK)
+                typeface = lullTypeface(ctx, 500)
+                background = pressable(ctx, rounded(AppThemeLogic.LULL_SOFT, dpf(ctx, 22f)), dpf(ctx, 22f))
+            }
         }
         setOnClickListener { onClick() }
     }
@@ -797,6 +1050,7 @@ object Ui {
             AppTheme.APPLE -> r.title.setTextColor(color)
             AppTheme.SWISS -> r.title.setTextColor(if (color == red(ctx)) AppThemeLogic.SWISS_RED else AppThemeLogic.SWISS_INK)
             AppTheme.BRUTAL -> r.title.setTextColor(AppThemeLogic.BRUTAL_INK)
+            AppTheme.LULL -> r.title.setTextColor(if (color == red(ctx)) AppThemeLogic.LULL_ORANGE else AppThemeLogic.LULL_INK)
         }
         return r
     }
@@ -822,6 +1076,12 @@ object Ui {
                 setHintTextColor(0x88111111.toInt())
                 setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
             }
+            AppTheme.LULL -> {
+                background = rounded(AppThemeLogic.LULL_BG, dpf(ctx, 16f))
+                setHintTextColor(AppThemeLogic.LULL_INK_3)
+                typeface = lullTypeface(ctx, 400)
+                setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10))
+            }
         }
     }
 
@@ -843,10 +1103,14 @@ object Ui {
                 AppTheme.BRUTAL -> {
                     background = null
                 }
+                AppTheme.LULL -> {
+                    background = rounded(AppThemeLogic.LULL_SOFT, dpf(ctx, 22f))
+                    setPadding(dp(ctx, 3), dp(ctx, 3), dp(ctx, 3), dp(ctx, 3))
+                }
             }
         }
         val items = opts.map { (v, label) ->
-            text(ctx, label, 14f, label(ctx), bold = true).apply {
+            text(ctx, label, 14f, label(ctx), bold = th != AppTheme.LULL).apply {
                 gravity = Gravity.CENTER; minHeight = dp(ctx, if (th == AppTheme.APPLE) 32 else 38); tag = v
             }
         }
@@ -865,6 +1129,11 @@ object Ui {
                     it.setTextColor(AppThemeLogic.BRUTAL_INK)
                     it.background = brutalBox(ctx, if (on) AppThemeLogic.BRUTAL_LIME else AppThemeLogic.BRUTAL_BG,
                         borderDp = 2f, shadowDp = if (on) 2f else 3f)
+                }
+                AppTheme.LULL -> {
+                    it.setTextColor(if (on) AppThemeLogic.LULL_INK else AppThemeLogic.LULL_INK_2)
+                    it.typeface = lullTypeface(ctx, if (on) 500 else 400)
+                    it.background = if (on) rounded(AppThemeLogic.LULL_CARD, dpf(ctx, 19f)) else null
                 }
             }
         }
