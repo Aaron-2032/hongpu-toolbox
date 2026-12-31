@@ -6,6 +6,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Rect
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -13,7 +15,6 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.media.AudioManager
-import android.os.Build
 import com.hongpu.autosilent.features.linerpa.LineRpaAccessibilityService
 import java.util.Calendar
 import com.hongpu.autosilent.features.bankmode.BankMode
@@ -36,9 +37,14 @@ object ScrollGuardRuntime {
         private set
     private var activeBlockType: ActiveBlockType? = null
     private var nightEngine = NightGuardEngine()
-    /** 目前顯示中的覆蓋層是否為半夜模式樣式（Go to Sleep、不顯示 +3/+5）。 */
+    /** 目前顯示中的覆蓋層是否為半夜模式樣式（Back to Home、不顯示 +3/+5）。 */
     private var overlayNight = false
     private var tickerRunning = false
+    private var igActive = false
+    private var igEnteredAtMs = 0L
+    private var igLoading = false
+    private var igWasDirect = false
+    private var nightHomeUntilMs = 0L
 
     private val tickRunnable = object : Runnable {
         override fun run() {
@@ -112,7 +118,7 @@ object ScrollGuardRuntime {
                     lastClassName = event.className?.toString()
                     val entered = GuardApp.fromPackage(pkg)
                     // 設為「開啟就跳出」的 App：一進入視窗立刻評估並彈出阻擋，不必等下一次 1 秒 tick
-                    if (entered != null && cfg.isWatching(entered) && (cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE || engine.isInCooldown(entered, now))) {
+                    if (entered != null && cfg.isWatching(entered) && (cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE || engine.isInCooldown(entered, now) || nightActiveNow(svc))) {
                         main.post { step(svc) }
                     }
                 }
@@ -135,7 +141,8 @@ object ScrollGuardRuntime {
                 val app = GuardApp.fromPackage(pkg)
                 if (app != null && cfg.isWatching(app)) {
                     lastPackageName = pkg
-                    engine.onScroll(app, now)
+                    if (app == GuardApp.INSTAGRAM && igWasDirect) engine.clearScroll(app)
+                    else engine.onScroll(app, now)
                 }
             }
         }
@@ -153,7 +160,31 @@ object ScrollGuardRuntime {
         val cfg = ScrollGuardPrefs.load(svc)
         val now = System.currentTimeMillis()
         val ctx = captureContext(svc)
-        val cls = ContextClassifier.classifyWithApp(ctx, cfg.watchedApps)
+        var cls = ContextClassifier.classifyWithApp(ctx, cfg.watchedApps)
+
+        // 從通知進入 IG 私訊時，畫面可能先顯示載入頁：短暫等待以辨識真正畫面
+        val onIg = ctx.packageName == GuardApp.INSTAGRAM.pkg && cfg.isWatching(GuardApp.INSTAGRAM)
+        if (onIg && !igActive) {
+            igActive = true
+            igEnteredAtMs = now
+        } else if (!onIg) {
+            igActive = false
+        }
+        val igElapsed = now - igEnteredAtMs
+        val directEntryHint = ctx.className?.let {
+            InstagramDirectLogic.isDirectStructure(it) || it.contains("deeplink", ignoreCase = true) ||
+                it.contains("urlhandlers", ignoreCase = true) || it.contains("ModalActivity")
+        } == true
+        val igSettling = onIg && !cls.igDirect && !ScrollGuardOverlay.isShowing && !engine.blocking &&
+            igElapsed >= 0 && (
+                igElapsed < 600L ||
+                ((igLoading || directEntryHint) && igElapsed < 2_500L)
+                )
+        if (igSettling) {
+            cls = Classification(GuardApp.INSTAGRAM, ScreenActivity.PAUSED_CREATING_OR_MESSAGING, igDirect = true)
+        }
+        igWasDirect = onIg && ContextClassifier.isInstagramDirect(ctx)
+
         val out = engine.tick(now, ScrollGuardPrefs.todayKey(now), cls, cfg)
 
         if (ScrollGuardPrefs.holdStage(svc) != engine.holdStage) {
@@ -169,7 +200,14 @@ object ScrollGuardRuntime {
         val ownInFront = !ScrollGuardOverlay.isShowing && try {
             svc.rootInActiveWindow?.packageName?.toString() == svc.packageName
         } catch (_: Exception) { false }
-        val excluded = ownInFront || NightGuardLogic.isExcludedPackage(ctx.packageName, svc.packageName) || inCall(svc) || lineBusy
+
+        // 按下半夜的「回桌面」後，桌面切換前的短暫瞬間不要再擋住原本的 App
+        if (nightHomeUntilMs != 0L && (now >= nightHomeUntilMs || !NightGuardLogic.isWatchedForeground(ctx, cfg))) {
+            nightHomeUntilMs = 0L
+        }
+        val leavingToHome = nightHomeUntilMs != 0L
+
+        val excluded = ownInFront || NightGuardLogic.isExcludedPackage(ctx.packageName, svc.packageName) || inCall(svc) || lineBusy || leavingToHome
         val nightBefore = nightEngine.nextAllowedAtMs
         val nightAction = nightEngine.evaluate(
             now,
@@ -180,9 +218,29 @@ object ScrollGuardRuntime {
                 interactiveUnlocked = ctx.screenInteractive,
                 excluded = excluded,
                 overlayShowing = ScrollGuardOverlay.isShowing,
+                inWatchedApp = NightGuardLogic.isWatchedForeground(ctx, cfg),
+                igDirect = cls.igDirect,
             ),
         )
         persistNight(svc, nightBefore)
+
+        // IG 私訊：任何類型的殘留阻擋畫面都收掉
+        if (cls.igDirect && (ScrollGuardOverlay.isShowing || overlayNight)) {
+            ScrollGuardOverlay.dismiss()
+            activeBlockType = null
+            overlayNight = false
+            engine.onDismissedExternally()
+            if (nightCfg.enabled && inWindow) {
+                val before = nightEngine.nextAllowedAtMs
+                nightEngine.onStopped()
+                persistNight(svc, before)
+            }
+            return
+        }
+
+        if (leavingToHome || igSettling) {
+            if (out.shouldTriggerBlock) engine.onDismissedExternally()
+        }
 
         if (nightAction == NightAction.TRIGGER) {
             triggerNightOverlay(svc, cfg, GuardApp.fromPackage(ctx.packageName))
@@ -197,7 +255,7 @@ object ScrollGuardRuntime {
         }
 
         if (out.shouldDismissBlock && !out.shouldTriggerBlock) {
-            // 半夜阻擋不因離開個別 App（例如回到桌面）而解除
+            // 半夜阻擋由半夜狀態機決定是否解除
             if (!(overlayNight && nightEngine.blocking)) {
                 ScrollGuardOverlay.dismiss()
                 activeBlockType = null
@@ -205,6 +263,7 @@ object ScrollGuardRuntime {
             }
         } else if (out.shouldTriggerBlock) {
             val app = out.triggeredApp ?: return
+            if (leavingToHome || igSettling) return
             if (ScrollGuardOverlay.isShowing) return
             triggerRealOverlay(svc, cfg, app, out.triggeredImmediate, out.triggeredCooldownRemainingMs)
         }
@@ -266,16 +325,18 @@ object ScrollGuardRuntime {
                 nightEngine.onStopped()
                 persistNight(svc, before)
                 engine.onDismissedExternally()
-                lockScreen(svc)
+                nightStop(svc)
             },
         )
     }
 
-    private fun lockScreen(svc: AccessibilityService) {
-        val ok = if (Build.VERSION.SDK_INT >= 28) {
-            try { svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) } catch (_: Exception) { false }
-        } else false
-        if (!ok) goHome(svc)
+    private fun nightStop(svc: AccessibilityService) {
+        when (NightGuardLogic.STOP_ACTION) {
+            NightStopAction.GO_HOME -> {
+                nightHomeUntilMs = System.currentTimeMillis() + 1_500L
+                goHome(svc)
+            }
+        }
     }
 
     private fun triggerRealOverlay(
@@ -324,12 +385,12 @@ object ScrollGuardRuntime {
                 overlayNight = false
                 ScrollGuardPrefs.incStopped(svc)
                 if (night) {
-                    // 半夜模式：鎖定螢幕、不寫入個別 App 停手冷卻；再次解鎖立刻再跳
+                    // 半夜模式：回到桌面、不寫入個別 App 停手冷卻；再開監控 App 立刻再擋
                     val before = nightEngine.nextAllowedAtMs
                     nightEngine.onStopped()
                     persistNight(svc, before)
                     engine.onDismissedExternally()
-                    lockScreen(svc)
+                    nightStop(svc)
                 } else {
                     val stopNow = System.currentTimeMillis()
                     val curCfg = ScrollGuardPrefs.load(svc)
@@ -374,7 +435,7 @@ object ScrollGuardRuntime {
         }
     }
 
-    /** 擷取目前畫面語境（只看 packageName / className / 鍵盤視窗 / 焦點是否可編輯 / 少量 viewId）。 */
+    /** 擷取目前畫面語境（只看 packageName / className / 鍵盤視窗 / 焦點是否可編輯 / viewId；IG 另做深層私訊辨識）。 */
     private fun captureContext(svc: AccessibilityService): ScreenContext {
         val pm = svc.getSystemService(PowerManager::class.java)
         val km = svc.getSystemService(KeyguardManager::class.java)
@@ -427,16 +488,87 @@ object ScrollGuardRuntime {
         if (appRoot != null && app != null && !app.countForegroundDirectly) {
             collectViewIds(appRoot, viewIds, depth = 0)
         }
+        val className = if (pkg == lastPackageName) lastClassName else null
+        val igDirect = if (app == GuardApp.INSTAGRAM) scanInstagramDirect(svc, appRoot, className) else null
 
         return ScreenContext(
             packageName = pkg,
-            className = if (pkg == lastPackageName) lastClassName else null,
+            className = className,
             imeVisible = imeVisible && !ScrollGuardOverlay.isShowing,
             editableFocused = editableFocused && !ScrollGuardOverlay.isShowing,
             viewIds = viewIds,
+            igDirectScanned = igDirect,
             screenInteractive = true,
             masterPaused = false,
         )
+    }
+
+    /**
+     * IG 版面常有 15～20 層，這裡只對 IG 做較深的廣度優先掃描。
+     * 略過畫面外或隱藏的分頁（IG 會保留其他分頁），也不讀取後儲存任何訊息。
+     */
+    private fun scanInstagramDirect(svc: AccessibilityService, root: AccessibilityNodeInfo?, className: String?): Boolean {
+        if (root == null) {
+            igLoading = true
+            return InstagramDirectLogic.isDirectStructure(className)
+        }
+        val nodes = ArrayList<IgNodeSignal>(96)
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.addLast(root to 0)
+        val dm = svc.resources.displayMetrics
+        val sw = dm.widthPixels
+        val sh = dm.heightPixels
+        val rect = Rect()
+        val started = SystemClock.uptimeMillis()
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 700) {
+            if (visited % 25 == 0 && SystemClock.uptimeMillis() - started > 120L) break
+            val (node, depth) = queue.removeFirst()
+            visited++
+            try {
+                node.getBoundsInScreen(rect)
+                val offscreen = depth > 0 && !rect.isEmpty && (rect.right <= 0 || rect.left >= sw || rect.bottom <= 0 || rect.top >= sh)
+                if (offscreen) continue
+                val visible = depth == 0 || node.isVisibleToUser
+                if (!visible) continue
+                val cls = node.className?.toString()
+                val editable = node.isEditable || cls?.contains("EditText", ignoreCase = true) == true
+                var hint: String? = null
+                if (editable) {
+                    hint = node.hintText?.toString()
+                    if (hint.isNullOrBlank()) {
+                        // 只比對輸入框是否顯示私訊的預設提示字，不保留使用者輸入內容
+                        val candidate = node.text?.toString()
+                        if (candidate != null && candidate.length <= 40 && InstagramDirectLogic.isChatComposerHint(candidate)) hint = candidate
+                    }
+                }
+                val label = if (!editable) {
+                    InstagramDirectLogic.relevantLabel(node.text) ?: InstagramDirectLogic.relevantLabel(node.contentDescription)
+                } else null
+                val id = node.viewIdResourceName
+                if (id != null || editable || label != null || cls?.contains(".direct.") == true) {
+                    nodes.add(IgNodeSignal(
+                        viewId = id,
+                        className = cls,
+                        selected = node.isSelected,
+                        editable = editable,
+                        inTopArea = rect.centerY() < sh * 0.22f,
+                        hint = if (InstagramDirectLogic.isChatComposerHint(hint)) hint else null,
+                        uiLabel = label,
+                    ))
+                }
+                if (depth < 45) {
+                    val count = node.childCount.coerceAtMost(80)
+                    for (i in 0 until count) {
+                        val child = node.getChild(i) ?: continue
+                        queue.addLast(child to depth + 1)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        igLoading = nodes.none { !it.viewId.isNullOrBlank() } 
+        val title = try { root.window?.title?.toString() } catch (_: Exception) { null }
+        return InstagramDirectLogic.detect(nodes, windowTitle = title, className = className)
     }
 
     private fun collectViewIds(node: AccessibilityNodeInfo, out: MutableList<String>, depth: Int) {
@@ -457,6 +589,8 @@ object ScrollGuardRuntime {
                 when (intent.action) {
                     Intent.ACTION_SCREEN_OFF -> {
                         val wasShowing = ScrollGuardOverlay.isShowing
+                        igActive = false
+                        igWasDirect = false
                         ScrollGuardOverlay.dismiss()
                         activeBlockType = null
                         overlayNight = false

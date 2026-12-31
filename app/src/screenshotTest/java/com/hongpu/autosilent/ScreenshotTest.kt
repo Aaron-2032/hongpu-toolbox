@@ -370,4 +370,23 @@ class ScreenshotTest {
         )
         shootView("v232_night_overlay", phrase)
     }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun nightGuardV233() {
+        val app = RuntimeEnvironment.getApplication()
+        val phrase = com.hongpu.autosilent.features.scrollguard.ScrollGuardOverlay.buildViewForTest(
+            ctx = app,
+            type = com.hongpu.autosilent.features.scrollguard.ActiveBlockType.PHRASE,
+            marqueeText = com.hongpu.autosilent.features.scrollguard.NightGuardLogic.NIGHT_MARQUEE,
+            phraseText = com.hongpu.autosilent.features.scrollguard.ScrollGuardConfig.DEFAULT_PHRASE,
+            nightMode = true,
+        )
+        fun contains(v: View, text: String): Boolean {
+            if (v is android.widget.TextView && v.text.toString() == text) return true
+            if (v is ViewGroup) for (i in 0 until v.childCount) if (contains(v.getChildAt(i), text)) return true
+            return false
+        }
+        org.junit.Assert.assertTrue(contains(phrase, "Back to Home"))
+        org.junit.Assert.assertFalse(contains(phrase, "Go to Sleep"))
+        shootView("v233_night_overlay", phrase)
+    }
 }

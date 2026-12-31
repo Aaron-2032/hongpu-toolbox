@@ -154,6 +154,8 @@ data class ScreenContext(
     val viewIds: List<String> = emptyList(),
     val screenInteractive: Boolean = true,
     val masterPaused: Boolean = false,
+    /** Instagram 專用深層掃描結果；null 表示未掃描（沿用 className / viewIds 判斷）。 */
+    val igDirectScanned: Boolean? = null,
 )
 
 enum class ScreenActivity {
@@ -163,10 +165,20 @@ enum class ScreenActivity {
     PASSIVE_BROWSE,
 }
 
-data class Classification(val app: GuardApp?, val activity: ScreenActivity)
+data class Classification(val app: GuardApp?, val activity: ScreenActivity, val igDirect: Boolean = false)
 
 /** 區分「無意識滑動／看影片／遊戲前景」與「發文／傳訊息／輸入中」。 */
 object ContextClassifier {
+    /** 全天（含半夜）完全豁免的 IG 私訊畫面。 */
+    fun isInstagramDirect(ctx: ScreenContext): Boolean {
+        if (ctx.packageName != GuardApp.INSTAGRAM.pkg || !ctx.screenInteractive || ctx.masterPaused) return false
+        ctx.igDirectScanned?.let { return it }
+        return InstagramDirectLogic.detect(
+            ctx.viewIds.map { IgNodeSignal(viewId = it) },
+            className = ctx.className,
+        )
+    }
+
     private val IG_PAUSE_TOKENS = listOf(
         "direct", "inbox", "thread_composer", "row_thread_composer", "message_list",
         "dm_", "creation", "composer", "camera", "story_camera", "reel_camera",
@@ -212,11 +224,24 @@ object ContextClassifier {
             return Classification(app, ScreenActivity.ACTIVE_VIDEO)
         }
 
+        if (app == GuardApp.INSTAGRAM && isInstagramDirect(ctx)) {
+            return Classification(app, ScreenActivity.PAUSED_CREATING_OR_MESSAGING, igDirect = true)
+        }
+
         if (ctx.imeVisible || ctx.editableFocused) return Classification(app, ScreenActivity.PAUSED_CREATING_OR_MESSAGING)
 
         val haystacks = buildList {
-            ctx.className?.lowercase()?.let { add(it) }
-            ctx.viewIds.forEach { add(it.lowercase()) }
+            val c = ctx.className
+            // IG 深層掃描已確認不在私訊時，忽略可能殘留的舊私訊類別名
+            if (c != null && !(app == GuardApp.INSTAGRAM && ctx.igDirectScanned == false && InstagramDirectLogic.isDirectStructure(c))) {
+                add(c.lowercase())
+            }
+            ctx.viewIds.forEach { id ->
+                if (!(app == GuardApp.INSTAGRAM && (InstagramDirectLogic.isEntryOnly(id) ||
+                        (ctx.igDirectScanned == false && InstagramDirectLogic.isDirectStructure(id))))) {
+                    add(id.lowercase())
+                }
+            }
         }
         val pauseTokens = when (app) {
             GuardApp.INSTAGRAM -> IG_PAUSE_TOKENS
@@ -297,6 +322,7 @@ class ScrollGuardEngine(
     val blocking: Boolean get() = activeBlockingApp != null
 
     private var globalLeftAtMs: Long? = null
+    private var inIgDirect = false
     private var lastTickMs: Long? = null
     private var lastDayKey: String = initialDayKey
 
@@ -309,6 +335,10 @@ class ScrollGuardEngine(
 
     fun onScroll(app: GuardApp, nowMs: Long) {
         session(app).lastScrollMs = nowMs
+    }
+
+    fun clearScroll(app: GuardApp) {
+        sessions[app]?.lastScrollMs = Long.MIN_VALUE / 4
     }
 
     fun holdSeconds(): Int = holdDurationSeconds(holdStage)
@@ -346,6 +376,7 @@ class ScrollGuardEngine(
         }
 
         if (currentApp == null) {
+            inIgDirect = false
             val dismiss = blocking
             activeBlockingApp = null
             if (globalLeftAtMs == null) globalLeftAtMs = nowMs
@@ -361,6 +392,17 @@ class ScrollGuardEngine(
         s.leftAtMs = null
 
         // 若原本正在阻擋同一個 App，維持阻擋不動
+        // IG 私訊：不計時，且開就擋、冷卻鎖都不阻擋；保留冷卻狀態，離開私訊後照原規則處理
+        if (currentApp == GuardApp.INSTAGRAM && classification.igDirect) {
+            val dismiss = activeBlockingApp != null
+            activeBlockingApp = null
+            s.lastScrollMs = Long.MIN_VALUE / 4
+            inIgDirect = true
+            return TickOutcome(false, dismiss)
+        }
+        val leavingIgDirect = inIgDirect
+        inIgDirect = false
+
         if (activeBlockingApp == currentApp) {
             return TickOutcome(false, false)
         }
@@ -406,7 +448,7 @@ class ScrollGuardEngine(
         val shouldCount = currentApp.countForegroundDirectly ||
             classification.activity == ScreenActivity.ACTIVE_VIDEO ||
             scrollingRecently
-        if (shouldCount && delta > 0L) {
+        if (shouldCount && delta > 0L && !leavingIgDirect) {
             s.accumulatedMs += delta
         }
 

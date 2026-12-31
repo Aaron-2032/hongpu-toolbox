@@ -296,7 +296,7 @@ object ScrollGuardOverlay {
         container.addView(centerScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // 底部常駐一鍵出口
-        val stopBtn = label(app, if (preview) "Close Preview" else if (nightMode) "Go to Sleep" else "Stop & Go Home", 18f, Color.rgb(17, 17, 17), bold = true).apply {
+        val stopBtn = label(app, if (preview) "Close Preview" else if (nightMode) NightGuardLogic.STOP_BUTTON_TEXT else "Stop & Go Home", 18f, Color.rgb(17, 17, 17), bold = true).apply {
             gravity = Gravity.CENTER
             minHeight = Ui.dp(app, 56)
             background = rounded(Color.rgb(52, 211, 153), Ui.dpf(app, 16f))

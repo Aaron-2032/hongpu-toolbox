@@ -106,10 +106,10 @@ class NightGuardTest {
         assertTrue(e.tick(10_000L, "2026-12-29", cats, cfg).shouldTriggerBlock)
         val night = NightGuardEngine()
         assertEquals(NightAction.NONE, night.evaluate(10_000L, input(overlayShowing = true)))
-        // 桌面不屬於個別 App 規則，但半夜模式仍會觸發
+        // 桌面不屬於個別 App 規則，半夜模式也不觸發
         val launcher = Classification(null, ScreenActivity.OUTSIDE)
         assertFalse(e.tick(11_000L, "2026-12-29", launcher, cfg).shouldTriggerBlock)
-        assertEquals(NightAction.TRIGGER, night.evaluate(11_000L, input()))
+        assertEquals(NightAction.NONE, night.evaluate(11_000L, input().copy(inWatchedApp = false)))
     }
 
     @Test fun nightMarqueeIsEnglish() {
