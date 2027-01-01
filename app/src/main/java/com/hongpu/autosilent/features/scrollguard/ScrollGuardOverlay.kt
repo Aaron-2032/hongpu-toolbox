@@ -169,6 +169,171 @@ object ScrollGuardOverlay {
         }
     }
 
+    internal fun buildConfirmView(
+        c: Context,
+        app: GuardApp,
+        onContinue: () -> Unit = {},
+        onBackHome: () -> Unit = {},
+    ): View {
+        val dm = c.resources.displayMetrics
+        val landscape = dm.widthPixels > dm.heightPixels
+        val container = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(245, 16, 16, 20))
+            isClickable = true
+            isFocusable = true
+        }
+        val scroll = ScrollView(c).apply { isFillViewport = true }
+        val wrap = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(
+                Ui.dp(c, if (landscape) 24 else 20),
+                Ui.dp(c, if (landscape) 12 else 48),
+                Ui.dp(c, if (landscape) 24 else 20),
+                Ui.dp(c, if (landscape) 12 else 24),
+            )
+        }
+        val card = cardBox(c).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(Ui.dp(c, 20), Ui.dp(c, if (landscape) 16 else 40), Ui.dp(c, 20), Ui.dp(c, if (landscape) 16 else 40))
+        }
+        card.addView(badge(c, app.englishLabel, Color.rgb(255, 232, 102)))
+
+        // 使用者指定的原文；在逗號後分成兩行顯示，兩行合起來與原文完全一致
+        val q = OpenConfirmEngine.QUESTION
+        val cut = q.indexOf('，') + 1
+        val lines = listOf(q.substring(0, cut), q.substring(cut)).map { part ->
+            label(c, part, if (landscape) 30f else 38f, Color.WHITE, bold = true).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(0, Ui.dp(c, 6), 0, Ui.dp(c, 6))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+        }
+        val question = object : LinearLayout(c) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                if (available > 0) {
+                    val basePx = TypedValue.applyDimension(
+                        TypedValue.COMPLEX_UNIT_SP, if (landscape) 30f else 38f, resources.displayMetrics,
+                    )
+                    val paint = lines[0].paint
+                    val previous = paint.textSize
+                    paint.textSize = basePx
+                    var widest = 0f
+                    for (i in lines.indices) {
+                        val width = paint.measureText(if (i == 0) q.substring(0, cut) else q.substring(cut))
+                        if (width > widest) widest = width
+                    }
+                    paint.textSize = previous
+                    val size = if (widest > available) basePx * (available - 2).coerceAtLeast(1) / widest else basePx
+                    lines.forEach { line ->
+                        if (kotlin.math.abs(line.textSize - size) > 0.5f) line.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+                    }
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply {
+            orientation = LinearLayout.VERTICAL
+            contentDescription = q
+            setPadding(0, Ui.dp(c, if (landscape) 12 else 28), 0, 0)
+        }
+        lines.forEach {
+            question.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        card.setPadding(Ui.dp(c, 14), Ui.dp(c, if (landscape) 16 else 40), Ui.dp(c, 14), Ui.dp(c, if (landscape) 16 else 40))
+        card.addView(question, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        wrap.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val continueBtn = label(c, OpenConfirmEngine.CONTINUE, 18f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(Color.rgb(44, 44, 52), Ui.dpf(c, 16f), stroke = Ui.dp(c, 1), strokeColor = Color.rgb(90, 90, 102))
+            setOnClickListener { onContinue() }
+        }
+        val homeBtn = label(c, OpenConfirmEngine.BACK_HOME, 18f, Color.rgb(17, 17, 17), bold = true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(Color.rgb(52, 211, 153), Ui.dpf(c, 16f))
+            setOnClickListener { onBackHome() }
+        }
+        val buttons = LinearLayout(c).apply {
+            orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        }
+        val bh = Ui.dp(c, if (landscape) 46 else 56)
+        buttons.setPadding(Ui.dp(c, 20), Ui.dp(c, 8), Ui.dp(c, 20), Ui.dp(c, if (landscape) 12 else 32))
+        if (landscape) {
+            buttons.addView(continueBtn, LinearLayout.LayoutParams(0, bh, 1f).apply { marginEnd = Ui.dp(c, 10) })
+            buttons.addView(homeBtn, LinearLayout.LayoutParams(0, bh, 1f))
+        } else {
+            buttons.addView(homeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bh).apply { bottomMargin = Ui.dp(c, 12) })
+            buttons.addView(continueBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bh))
+        }
+        scroll.addView(wrap)
+        container.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        container.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return container
+    }
+
+    /** 開啟前確認：與互動阻擋共用同一個覆蓋層視窗，不會疊兩層。 */
+    fun showConfirm(
+        ctx: AccessibilityService,
+        app: GuardApp,
+        onContinue: () -> Unit,
+        onBackHome: () -> Unit,
+        onFailed: () -> Unit,
+    ) {
+        main.post {
+            dismissInternal()
+            var handled = false
+            lateinit var view: View
+            fun act(cb: () -> Unit) {
+                if (handled || rootView !== view) return
+                handled = true
+                dismissInternal()
+                cb()
+            }
+            view = buildConfirmView(
+                ctx,
+                app,
+                onContinue = { act(onContinue) },
+                onBackHome = { act(onBackHome) },
+            )
+            fun lp(type: Int) = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                if (Build.VERSION.SDK_INT >= 28) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            var added = false
+            val svcWm = ctx.getSystemService(WindowManager::class.java)
+            if (svcWm != null) {
+                try {
+                    svcWm.addView(view, lp(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY))
+                    wm = svcWm
+                    added = true
+                } catch (_: Exception) {}
+            }
+            val application = ctx.applicationContext
+            if (!added && Settings.canDrawOverlays(application)) {
+                val appWm = application.getSystemService(WindowManager::class.java)
+                if (appWm != null) {
+                    try {
+                        appWm.addView(view, lp(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY))
+                        wm = appWm
+                        added = true
+                    } catch (_: Exception) {}
+                }
+            }
+            if (added) rootView = view else onFailed()
+        }
+    }
+
     fun dismiss() {
         main.post { dismissInternal() }
     }

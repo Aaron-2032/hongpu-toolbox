@@ -45,6 +45,21 @@ object ScrollGuardRuntime {
     private var igLoading = false
     private var igWasDirect = false
     private var nightHomeUntilMs = 0L
+    private var confirmEngine = OpenConfirmEngine()
+    private var confirmHomeApp: GuardApp? = null
+    private var confirmHomeUntilMs = 0L
+    private var confirmLastIgEventMs = 0L
+
+    private data class ConfirmFrame(
+        val cfg: ScrollGuardConfig,
+        val now: Long,
+        val ctx: ScreenContext,
+        val cls: Classification,
+        val excluded: Boolean,
+        val ownInFront: Boolean,
+        val leavingToHome: Boolean,
+    )
+    private var confirmFrame: ConfirmFrame? = null
 
     private val tickRunnable = object : Runnable {
         override fun run() {
@@ -61,6 +76,8 @@ object ScrollGuardRuntime {
 
     fun onServiceConnected(svc: AccessibilityService) {
         serviceRef = WeakReference(svc)
+        if (confirmEngine.showingApp != null) ScrollGuardOverlay.dismiss()
+        confirmEngine.reset()
         engine = ScrollGuardEngine(
             initialHoldStage = ScrollGuardPrefs.holdStage(svc),
             initialDayKey = ScrollGuardPrefs.todayKey(),
@@ -77,6 +94,9 @@ object ScrollGuardRuntime {
     }
 
     fun stop() {
+        confirmEngine.reset()
+        confirmHomeApp = null
+        confirmHomeUntilMs = 0L
         main.removeCallbacks(tickRunnable)
         tickerRunning = false
         ScrollGuardOverlay.dismiss()
@@ -88,6 +108,12 @@ object ScrollGuardRuntime {
 
     fun onConfigChanged(ctx: Context) {
         val cfg = ScrollGuardPrefs.load(ctx)
+        val showingConfirm = confirmEngine.showingApp
+        if (!cfg.enabled || !cfg.openConfirmEnabled || (showingConfirm != null && !cfg.isWatching(showingConfirm))) {
+            if (showingConfirm != null) ScrollGuardOverlay.dismiss()
+            confirmEngine.onHiddenExternally()
+            if (!cfg.enabled || !cfg.openConfirmEnabled) confirmEngine.reset()
+        }
         if (!cfg.enabled) {
             ScrollGuardOverlay.dismiss()
             activeBlockType = null
@@ -118,7 +144,8 @@ object ScrollGuardRuntime {
                     lastClassName = event.className?.toString()
                     val entered = GuardApp.fromPackage(pkg)
                     // 設為「開啟就跳出」的 App：一進入視窗立刻評估並彈出阻擋，不必等下一次 1 秒 tick
-                    if (entered != null && cfg.isWatching(entered) && (cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE || engine.isInCooldown(entered, now) || nightActiveNow(svc))) {
+                    if ((entered != null && cfg.isWatching(entered) && (cfg.openConfirmEnabled || cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE || engine.isInCooldown(entered, now) || nightActiveNow(svc))) ||
+                        confirmEngine.showingApp != null) {
                         main.post { step(svc) }
                     }
                 }
@@ -131,9 +158,16 @@ object ScrollGuardRuntime {
                     if (entered != null && cfg.isWatching(entered)) {
                         lastPackageName = pkg
                         lastClassName = event.className?.toString()
-                        if ((cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE || engine.isInCooldown(entered, now)) && !engine.blocking) {
+                        if ((cfg.openConfirmEnabled || cfg.limitMinutesFor(entered) == ScrollGuardConfig.IMMEDIATE || engine.isInCooldown(entered, now)) && !engine.blocking) {
                             main.post { step(svc) }
                         }
+                    }
+                } else if (!pkg.isNullOrEmpty() && cfg.openConfirmEnabled && !engine.blocking &&
+                    (confirmEngine.showingApp != null || (pkg == GuardApp.INSTAGRAM.pkg && !confirmEngine.isConfirmed(GuardApp.INSTAGRAM)))) {
+                    // IG 私訊與一般畫面互換：內容變化時提早重新判斷，避免等下一秒
+                    if (now - confirmLastIgEventMs >= 300L) {
+                        confirmLastIgEventMs = now
+                        main.post { step(svc) }
                     }
                 }
             }
@@ -157,6 +191,78 @@ object ScrollGuardRuntime {
     }
 
     private fun step(svc: AccessibilityService) {
+        confirmFrame = null
+        try {
+            stepInner(svc)
+        } finally {
+            val frame = confirmFrame
+            confirmFrame = null
+            if (frame != null) updateConfirm(svc, frame)
+        }
+    }
+
+    private fun updateConfirm(svc: AccessibilityService, f: ConfirmFrame) {
+        val cfg = f.cfg
+        val now = f.now
+        val app = GuardApp.fromPackage(f.ctx.packageName)?.takeIf {
+            f.ctx.screenInteractive && !f.ctx.masterPaused && !f.ownInFront && cfg.isWatching(it)
+        }
+
+        if (confirmHomeApp != null) {
+            if (app != confirmHomeApp || now >= confirmHomeUntilMs) {
+                confirmHomeApp = null
+                confirmHomeUntilMs = 0L
+            }
+        }
+        val returningHome = confirmHomeApp != null
+        val confirming = confirmEngine.showingApp != null
+        val blocking = engine.blocking || nightEngine.blocking ||
+            (ScrollGuardOverlay.isShowing && !confirming && activeBlockType != null)
+        val otherOverlay = ScrollGuardOverlay.isShowing && !confirming && !blocking
+
+        val action = confirmEngine.evaluate(
+            now,
+            OpenConfirmInput(
+                app = if (returningHome || f.leavingToHome) null else app,
+                config = cfg,
+                igDirectOrSettling = f.cls.igDirect,
+                excluded = f.excluded,
+                blocking = blocking,
+                otherOverlay = otherOverlay,
+            ),
+        )
+        when (action) {
+            OpenConfirmAction.HIDE -> {
+                // 互動阻擋已取代確認畫面時，不可把新的阻擋收掉
+                if (!blocking && !otherOverlay) ScrollGuardOverlay.dismiss()
+            }
+            OpenConfirmAction.SHOW -> {
+                val target = confirmEngine.showingApp ?: return
+                ScrollGuardOverlay.showConfirm(
+                    ctx = svc,
+                    app = target,
+                    onContinue = {
+                        confirmEngine.onContinue(target)
+                    },
+                    onBackHome = {
+                        ScrollGuardPrefs.incStopped(svc)
+                        val t = System.currentTimeMillis()
+                        confirmEngine.onBackToHome(target, t)
+                        confirmHomeApp = target
+                        confirmHomeUntilMs = t + 1_500L
+                        goHome(svc)
+                    },
+                    onFailed = {
+                        // 無法顯示時不應讓使用者每次都被重試；本次略過
+                        confirmEngine.onContinue(target)
+                    },
+                )
+            }
+            OpenConfirmAction.NONE -> Unit
+        }
+    }
+
+    private fun stepInner(svc: AccessibilityService) {
         val cfg = ScrollGuardPrefs.load(svc)
         val now = System.currentTimeMillis()
         val ctx = captureContext(svc)
@@ -175,7 +281,7 @@ object ScrollGuardRuntime {
             InstagramDirectLogic.isDirectStructure(it) || it.contains("deeplink", ignoreCase = true) ||
                 it.contains("urlhandlers", ignoreCase = true) || it.contains("ModalActivity")
         } == true
-        val igSettling = onIg && !cls.igDirect && !ScrollGuardOverlay.isShowing && !engine.blocking &&
+        val igSettling = onIg && !cls.igDirect && !ScrollGuardOverlay.isShowing && confirmEngine.showingApp == null && !engine.blocking &&
             igElapsed >= 0 && (
                 igElapsed < 600L ||
                 ((igLoading || directEntryHint) && igElapsed < 2_500L)
@@ -185,7 +291,17 @@ object ScrollGuardRuntime {
         }
         igWasDirect = onIg && ContextClassifier.isInstagramDirect(ctx)
 
-        val out = engine.tick(now, ScrollGuardPrefs.todayKey(now), cls, cfg)
+        if (igSettling && cfg.enabled && cfg.openConfirmEnabled && !confirmEngine.isConfirmed(GuardApp.INSTAGRAM)) {
+            val wait = if (igElapsed < 600L) 600L - igElapsed else 2_500L - igElapsed
+            scheduleConfirmRecheck(svc, wait.coerceAtLeast(50L) + 20L)
+        }
+
+        // 確認畫面顯示中尚未開始使用，暫停累計；開就擋與冷卻鎖仍照常觸發
+        val awaitingConfirm = confirmEngine.showingApp != null && confirmEngine.showingApp == cls.app && !cls.igDirect
+        val engineCls = if (awaitingConfirm && cfg.enabled && cfg.openConfirmEnabled) {
+            cls.copy(activity = ScreenActivity.PAUSED_CREATING_OR_MESSAGING)
+        } else cls
+        val out = engine.tick(now, ScrollGuardPrefs.todayKey(now), engineCls, cfg)
 
         if (ScrollGuardPrefs.holdStage(svc) != engine.holdStage) {
             ScrollGuardPrefs.setHoldStage(svc, engine.holdStage)
@@ -205,9 +321,12 @@ object ScrollGuardRuntime {
         if (nightHomeUntilMs != 0L && (now >= nightHomeUntilMs || !NightGuardLogic.isWatchedForeground(ctx, cfg))) {
             nightHomeUntilMs = 0L
         }
-        val leavingToHome = nightHomeUntilMs != 0L
+        val leavingToHome = nightHomeUntilMs != 0L ||
+            (confirmHomeApp != null && now < confirmHomeUntilMs && GuardApp.fromPackage(ctx.packageName) == confirmHomeApp)
 
         val excluded = ownInFront || NightGuardLogic.isExcludedPackage(ctx.packageName, svc.packageName) || inCall(svc) || lineBusy || leavingToHome
+        confirmFrame = ConfirmFrame(cfg, now, ctx, cls, excluded, ownInFront, leavingToHome)
+
         val nightBefore = nightEngine.nextAllowedAtMs
         val nightAction = nightEngine.evaluate(
             now,
@@ -217,7 +336,8 @@ object ScrollGuardRuntime {
                 inWindow = inWindow,
                 interactiveUnlocked = ctx.screenInteractive,
                 excluded = excluded,
-                overlayShowing = ScrollGuardOverlay.isShowing,
+                // 開啟前確認畫面要讓位給半夜阻擋，直接取代、不疊兩層
+                overlayShowing = (ScrollGuardOverlay.isShowing && confirmEngine.showingApp == null),
                 inWatchedApp = NightGuardLogic.isWatchedForeground(ctx, cfg),
                 igDirect = cls.igDirect,
             ),
@@ -230,7 +350,8 @@ object ScrollGuardRuntime {
             activeBlockType = null
             overlayNight = false
             engine.onDismissedExternally()
-            if (nightCfg.enabled && inWindow) {
+            // 僅收掉「開啟前確認」時，保留半夜已取得的放行時間
+            if (nightCfg.enabled && inWindow && confirmEngine.showingApp == null) {
                 val before = nightEngine.nextAllowedAtMs
                 nightEngine.onStopped()
                 persistNight(svc, before)
@@ -256,7 +377,7 @@ object ScrollGuardRuntime {
 
         if (out.shouldDismissBlock && !out.shouldTriggerBlock) {
             // 半夜阻擋由半夜狀態機決定是否解除
-            if (!(overlayNight && nightEngine.blocking)) {
+            if (!(overlayNight && nightEngine.blocking) && confirmEngine.showingApp == null) {
                 ScrollGuardOverlay.dismiss()
                 activeBlockType = null
                 overlayNight = false
@@ -264,7 +385,7 @@ object ScrollGuardRuntime {
         } else if (out.shouldTriggerBlock) {
             val app = out.triggeredApp ?: return
             if (leavingToHome || igSettling) return
-            if (ScrollGuardOverlay.isShowing) return
+            if (ScrollGuardOverlay.isShowing && confirmEngine.showingApp == null) return
             triggerRealOverlay(svc, cfg, app, out.triggeredImmediate, out.triggeredCooldownRemainingMs)
         }
     }
@@ -283,6 +404,7 @@ object ScrollGuardRuntime {
         cfg.customMarqueeText.trim().ifEmpty { NightGuardLogic.NIGHT_MARQUEE }
 
     private fun triggerNightOverlay(svc: AccessibilityService, cfg: ScrollGuardConfig, fgApp: GuardApp?) {
+        confirmEngine.onHiddenExternally()
         val (type, nextCursor) = RotationLogic.pick(cfg.mode, ScrollGuardPrefs.rotateCursor(svc))
         ScrollGuardPrefs.setRotateCursor(svc, nextCursor)
         ScrollGuardPrefs.incBlocked(svc)
@@ -346,6 +468,7 @@ object ScrollGuardRuntime {
         immediate: Boolean,
         cooldownRemainingMs: Long = 0L,
     ) {
+        confirmEngine.onHiddenExternally()
         val night = nightActiveNow(svc)
         overlayNight = night
         val (type, nextCursor) = RotationLogic.pick(cfg.mode, ScrollGuardPrefs.rotateCursor(svc))
@@ -402,8 +525,20 @@ object ScrollGuardRuntime {
         )
     }
 
+    private var confirmRecheck: Runnable? = null
+    private fun scheduleConfirmRecheck(svc: AccessibilityService, delayMs: Long) {
+        confirmRecheck?.let { main.removeCallbacks(it) }
+        val r = Runnable {
+            confirmRecheck = null
+            if (serviceRef?.get() === svc) step(svc)
+        }
+        confirmRecheck = r
+        main.postDelayed(r, delayMs)
+    }
+
     /** App 內設定頁「預覽測試」：不影響真實統計、不跳回桌面、不改動輪流游標。 */
     fun preview(ctx: Context, type: ActiveBlockType) {
+        confirmEngine.onHiddenExternally()
         val cfg = ScrollGuardPrefs.load(ctx)
         val previewMarquee = MarqueeTextLogic.resolve(cfg, GuardApp.BATTLE_CATS, immediate = true)
         ScrollGuardOverlay.show(
@@ -588,7 +723,9 @@ object ScrollGuardRuntime {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
                     Intent.ACTION_SCREEN_OFF -> {
-                        val wasShowing = ScrollGuardOverlay.isShowing
+                        val confirming = confirmEngine.showingApp != null
+                        val wasShowing = ScrollGuardOverlay.isShowing && !confirming
+                        confirmEngine.onLeaveAll(System.currentTimeMillis())
                         igActive = false
                         igWasDirect = false
                         ScrollGuardOverlay.dismiss()

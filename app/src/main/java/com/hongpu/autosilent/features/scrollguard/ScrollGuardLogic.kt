@@ -105,6 +105,8 @@ data class ScrollGuardConfig(
     val phraseText: String = DEFAULT_PHRASE,
     /** 按下「不滑了，回桌面」後的停手冷卻鎖分鐘數（0 = 關閉；預設 10 分鐘）。 */
     val reopenCooldownMinutes: Int = DEFAULT_REOPEN_COOLDOWN_MINUTES,
+    /** 進入監控 App 前先顯示確認畫面（預設開啟）。 */
+    val openConfirmEnabled: Boolean = true,
 ) {
     fun isWatching(app: GuardApp): Boolean = app in watchedApps
     fun limitMinutesFor(app: GuardApp): Int = (appLimitMinutes[app] ?: app.defaultLimitMinutes).coerceAtLeast(0)

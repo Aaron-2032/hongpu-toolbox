@@ -411,6 +411,18 @@ class ScreenshotTest {
         }
     }
 
+    @Test @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi") fun openConfirmV235() {
+        val app = RuntimeEnvironment.getApplication()
+        val v = com.hongpu.autosilent.features.scrollguard.ScrollGuardOverlay.buildConfirmView(
+            app, com.hongpu.autosilent.features.scrollguard.GuardApp.INSTAGRAM,
+        )
+        shootView("v235_open_confirm", v)
+        for (t in com.hongpu.autosilent.core.AppTheme.values()) {
+            com.hongpu.autosilent.core.ThemePrefs.set(app, t)
+            shoot("v235_settings_" + t.name.lowercase(), com.hongpu.autosilent.features.scrollguard.ScrollGuardActivity::class.java)
+        }
+    }
+
     @Test @Config(qualifiers = "w411dp-h891dp-night-xxhdpi") fun lullV234Night() {
         val app = RuntimeEnvironment.getApplication()
         com.hongpu.autosilent.core.ThemePrefs.set(app, com.hongpu.autosilent.core.AppTheme.LULL)

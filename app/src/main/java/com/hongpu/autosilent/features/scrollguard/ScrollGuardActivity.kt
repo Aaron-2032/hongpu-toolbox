@@ -18,7 +18,7 @@ import com.hongpu.autosilent.core.Ui
 import com.hongpu.autosilent.features.bankmode.BankMode
 import com.hongpu.autosilent.features.linerpa.LineRpaAccessibilityService
 
-/** 「防無意識滑動」設定頁（極簡常駐文字＋圓形 i 詳情彈窗，完整支援 Apple／瑞士／粗獷三種風格）。 */
+/** 「防無意識滑動」設定頁（極簡常駐文字＋圓形 i 詳情彈窗，完整支援 Apple／瑞士／粗獷／lull 四種風格）。 */
 class ScrollGuardActivity : Activity() {
     private lateinit var masterSw: Switch
     private lateinit var pausedRow: Ui.Row
@@ -34,6 +34,7 @@ class ScrollGuardActivity : Activity() {
     private lateinit var phraseEdit: EditText
     private lateinit var textMsg: TextView
     private lateinit var nightSw: Switch
+    private lateinit var openConfirmSw: Switch
     private lateinit var nightStartPill: TextView
     private lateinit var nightEndPill: TextView
     private lateinit var statBlocked: TextView
@@ -57,7 +58,9 @@ class ScrollGuardActivity : Activity() {
                 "• 實際攔截優先以無障礙最高層級顯示，可蓋過全螢幕遊戲與遊戲工具列。\n" +
                 "• 若顯示「需重開」，請到無障礙設定將「小工具箱」關閉再重新開啟。\n" +
                 "• 懸浮視窗權限用於頁內預覽測試與備援顯示。\n" +
-                "• 小工具總開關暫停時，防滑動也會一併暫停。",
+                "• 小工具總開關暫停時，防滑動也會一併暫停。\n" +
+                "• 「開啟前確認」預設開啟：進入已啟用的監控 App 時，先詢問「${OpenConfirmEngine.QUESTION}」。Continue 會關閉詢問並照原本規則；Back to Home 會計入停手統計，但不啟動冷卻。\n" +
+                "• 離開同一 App 不到 60 秒再回來，不會重複詢問。若進入時本來就會立刻阻擋（開就擋、冷卻中、半夜防滑），直接顯示互動阻擋。IG 私訊不會詢問，離開私訊進入一般畫面時才詢問；通話、LINE 抓取中或暫停時不詢問。",
         )
         masterSw = Ui.switch(c) { on ->
             if (on && !hasA11y()) {
@@ -79,6 +82,12 @@ class ScrollGuardActivity : Activity() {
         g0.add(Ui.row(c, R.drawable.ic_touch, Ui.orange(c), "啟用防無意識滑動", null, masterSw).view)
         // 記住緊接在 pausedRow 後面的分隔線，未暫停時一併隱藏
         pausedDivider = if (g0.card.childCount >= 2) g0.card.getChildAt(1) else null
+
+        openConfirmSw = Ui.switch(c) { on ->
+            ScrollGuardPrefs.setOpenConfirmEnabled(c, on)
+            ScrollGuardRuntime.onConfigChanged(c)
+        }
+        g0.add(Ui.row(c, R.drawable.ic_bell, Ui.orange(c), "開啟前確認", null, openConfirmSw).view)
 
         a11yPill = Ui.pill(c)
         a11yRow = Ui.row(c, R.drawable.ic_apps, Ui.blue(c), "無障礙服務", null, a11yPill, chevron = true) {
@@ -304,6 +313,7 @@ class ScrollGuardActivity : Activity() {
             Ui.setSubtitle(pausedRow, if (BankMode.isAutoPaused(c)) "自動暫停中・點此立即恢復" else "防滑動同步暫停中・點此恢復")
         }
         Ui.setChecked(masterSw, cfg.enabled)
+        Ui.setChecked(openConfirmSw, cfg.openConfirmEnabled)
         val night = ScrollGuardPrefs.loadNight(c)
         Ui.setChecked(nightSw, night.enabled)
         Ui.setPill(nightStartPill, NightGuardLogic.formatMinute(night.startMinute), Ui.blue(c))

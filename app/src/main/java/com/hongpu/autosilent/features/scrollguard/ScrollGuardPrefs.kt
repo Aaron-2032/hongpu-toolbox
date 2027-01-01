@@ -44,8 +44,11 @@ object ScrollGuardPrefs {
             reopenCooldownMinutes = ScrollGuardConfig.sanitizeCooldown(
                 p.getInt("reopen_cooldown_min", ScrollGuardConfig.DEFAULT_REOPEN_COOLDOWN_MINUTES),
             ),
+            openConfirmEnabled = p.getBoolean("open_confirm_enabled", true),
         )
     }
+
+    fun setOpenConfirmEnabled(c: Context, on: Boolean) = sp(c).edit().putBoolean("open_confirm_enabled", on).apply()
 
     fun loadNight(c: Context): NightGuardConfig {
         val p = sp(c)
